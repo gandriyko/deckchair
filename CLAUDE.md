@@ -13,6 +13,10 @@ unless asked. The remote is `git@github-gandriyko:gandriyko/deckchair.git` (SSH 
 
 - One file, four dependencies: `mcp<2` (`mcp` 2.x renamed FastMCP), `pyobjc-framework-Quartz`,
   `pyobjc-framework-Vision` and `pyobjc-framework-ScreenCaptureKit`, declared inline (PEP 723) and run with `uv run --script`. No `pyproject.toml`, no pyautogui, no Pillow.
+  `server.py.lock` and `check.py.lock` pin every package version (`uv run --script` reads them). After a
+  dependency change run `uv lock --script server.py` and `uv lock --script check.py`; to take updates, add
+  `--upgrade`, then audit the new versions: `uv export --script server.py --no-header -q > /tmp/req.txt` and
+  `uvx pip-audit -r /tmp/req.txt --disable-pip`. Commit the lock files.
   Video encoding calls the `ffmpeg` / `ffprobe` binaries, Hebrew OCR the `tesseract` binary (Homebrew,
   found by `_homebrew_tool`); everything else works without them. Tesseract models (`heb`, `eng`,
   tessdata_fast) download once to `~/.deckchair/tessdata`.
