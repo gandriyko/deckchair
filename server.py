@@ -470,16 +470,27 @@ def _post_key(keycode: int, is_down: bool, flags: int, char: str | None = None) 
     time.sleep(KEY_DELAY_SECONDS)
 
 
-def _press(keycode: int, modifiers: list[tuple[int, int]], char: str | None = None) -> None:
+def _press(keycode: int, modifiers: list[tuple[int, int]], char: str | None = None, hold: float = 0) -> None:
     flags = 0
-    for modifier_keycode, flag in modifiers:
-        flags |= flag
-        _post_key(modifier_keycode, True, flags)
-    _post_key(keycode, True, flags, char)
-    _post_key(keycode, False, flags, char)
-    for modifier_keycode, flag in reversed(modifiers):
-        flags &= ~flag
-        _post_key(modifier_keycode, False, flags)
+    pressed = []
+    try:
+        for modifier_keycode, flag in modifiers:
+            flags |= flag
+            _post_key(modifier_keycode, True, flags)
+            pressed.append((modifier_keycode, flag))
+        _post_key(keycode, True, flags, char)
+        try:
+            # ponytail: one key-down, no autorepeat events: a held letter types once
+            deadline = time.monotonic() + hold
+            while time.monotonic() < deadline:
+                time.sleep(max(0, min(0.1, deadline - time.monotonic())))
+                _check_abort()  # fail-safe stays live during a long hold; finally releases the keys
+        finally:
+            _post_key(keycode, False, flags, char)
+    finally:
+        for modifier_keycode, flag in reversed(pressed):
+            flags &= ~flag
+            _post_key(modifier_keycode, False, flags)
 
 
 def _char_key(char: str) -> tuple[int, bool] | None:
@@ -897,8 +908,10 @@ def _running_app(bundle_id: str):
 
 @mcp.tool(structured_output=False)
 @_logged
-def key(keys: str, screenshot: bool = True) -> Image | str:
+def key(keys: str, hold: float = 0, screenshot: bool = True) -> Image | str:
     """Press a key or combo, e.g. 'enter', 'tab', 'esc', 'cmd+tab', 'cmd+space', 'shift+home', 'ctrl+alt+delete'.
+    hold: seconds to keep the keys down before releasing them (up to 30), e.g. a long press of 'right'. A held
+    key sends one key-down, no autorepeat: a held letter types once.
     screenshot=False returns 'ok' instead of a screenshot (~2k tokens less)."""
     _check_abort()
     _check_app()
@@ -907,7 +920,7 @@ def key(keys: str, screenshot: bool = True) -> Image | str:
     keycode = NAMED_KEYS.get(name, KEYCODES.get(name))
     if keycode is None:
         raise ValueError(f"Unknown key: {name}")
-    _press(keycode, modifiers)
+    _press(keycode, modifiers, hold=min(max(hold, 0), 30))
     return _after_action(screenshot)
 
 

@@ -136,6 +136,25 @@ for corner in [(left, top), (right, top), (left, bottom), (right, bottom)]:
 Quartz.CGWarpMouseCursorPosition(original)
 print("fail-safe: all four corners abort")
 
+# key(hold=...): keys stay down for the hold, and a fail-safe abort mid-hold still releases every key
+real_post_key, real_check_abort = server._post_key, server._check_abort
+posted = []
+server._post_key = lambda keycode, is_down, flags, char=None: posted.append((keycode, is_down))
+started = time.monotonic()
+server._press(123, [server.MODIFIERS["shift"]], hold=0.3)
+assert time.monotonic() - started >= 0.3, "hold released early"
+assert posted == [(56, True), (123, True), (123, False), (56, False)], posted
+posted.clear()
+server._check_abort = lambda: (_ for _ in ()).throw(server.AbortedByUser("test"))
+try:
+    server._press(123, [server.MODIFIERS["shift"]], hold=5)
+    raise AssertionError("hold not aborted")
+except server.AbortedByUser:
+    pass
+assert posted == [(56, True), (123, True), (123, False), (56, False)], posted
+server._post_key, server._check_abort = real_post_key, real_check_abort
+print("key hold: keys stay down, an abort mid-hold releases them")
+
 # _move_to and an immediate read: move() waits ~0.5 s for its screenshot, and a hand on the trackpad moves the
 # cursor meanwhile
 server._move_to(width // 2, height // 2)

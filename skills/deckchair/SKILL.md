@@ -71,6 +71,8 @@ sandbox and no undo. Act like a careful human operator.
   does not select all in every app (SAP Business One ignores it).
 - `key` takes `+`-joined combos: `cmd+tab`, `cmd+space`, `shift+home`, `ctrl+alt+delete`, `enter`,
   `esc`, `tab`, `pageup`, `f5`.
+- `key(..., hold=2)` keeps the keys down 2 s, then releases them (up to 30 s). The fail-safe still works
+  during the hold. A held key sends one key-down and no autorepeat: a held letter types once.
 
 ## Remote Desktop (Windows App)
 

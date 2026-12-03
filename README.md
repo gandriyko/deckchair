@@ -43,7 +43,7 @@ A single-file MCP server that gives Claude Code (or any MCP client) eyes and han
 | `drag` | Drag with the left button |
 | `scroll` | Scroll by wheel ticks |
 | `type_text` | Type text into the focused field |
-| `key` | A key or combo: `enter`, `cmd+tab`, `shift+home`, `ctrl+alt+delete` |
+| `key` | A key or combo: `enter`, `cmd+tab`, `shift+home`, `ctrl+alt+delete`; `hold=2` keeps it down 2 s (up to 30, no autorepeat) |
 | `wait` | Wait up to 30 s without acting, then a screenshot |
 | `save_screenshot` | Save a full-resolution `.png` / `.jpg` to a file |
 | `start_recording` / `stop_recording` | Record the screen or a region to an `.mp4`, clicks shown; returns a contact sheet |
