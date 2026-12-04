@@ -42,9 +42,13 @@ VISIBLE_PAUSE_SECONDS = 0.7
 VIDEO_FPS = 15
 VIDEO_MAX_WIDTH = 1280
 CORNER_TOLERANCE = 1
-# Fail-safe 2: the mouse is more than MOVED_TOLERANCE points away from where Deckchair last put it = the user took
-# the mouse. Only within MOVED_WINDOW_SECONDS of the last action: between agent turns the user uses the Mac freely.
+# Fail-safe 2: a background thread samples the mouse every MOVED_SAMPLE_SECONDS. A sample counts as moved if the
+# mouse went more than MOVED_TOLERANCE points and Deckchair posted no mouse event meanwhile. MOVED_SAMPLES moved
+# samples in a row (the user really moves the mouse for over 2 s; a brief touch doesn't count) abort the next
+# action. Only within MOVED_WINDOW_SECONDS of the last action: between agent turns the user uses the Mac freely.
 MOVED_TOLERANCE = 20
+MOVED_SAMPLE_SECONDS = 1
+MOVED_SAMPLES = 3
 MOVED_WINDOW_SECONDS = 60
 # ponytail: Windows App / Microsoft Remote Desktop only; add the bundle IDs of other RDP / VNC clients here
 RDP_APPS = {"com.microsoft.rdc.macos"}
@@ -92,7 +96,9 @@ selected_display = [Quartz.CGMainDisplayID()]
 sck_displays = {}
 sck_blocked = {}
 last_capture_api = [""]
-last_mouse = {}  # point: global point of the last posted mouse event; time: monotonic time of the last action
+# last_action: monotonic time of the last action; posted: Deckchair moved the mouse since the last sample;
+# moved: moved samples in a row; aborted: monotonic time the user's movement was detected
+mouse_watch = {"last_action": float("-inf"), "posted": False, "moved": 0, "aborted": None}
 SCK_TIMEOUT_SECONDS = 10
 
 # RDP/VM clients read modifier state from the HID system state; events without this source don't update it
@@ -202,6 +208,7 @@ def _acquire_lock() -> None:
     handle.write(str(os.getpid()))
     handle.flush()
     held_lock.append(handle)
+    threading.Thread(target=_watch_mouse, daemon=True).start()
 
 
 def _check_abort() -> None:
@@ -224,14 +231,27 @@ def _check_abort() -> None:
             "ABORTED BY USER: the mouse is in a screen corner. Stop all desktop actions and ask the user how to proceed."
         )
     now = time.monotonic()
-    if "point" in last_mouse and now - last_mouse["time"] < MOVED_WINDOW_SECONDS:
-        last_x, last_y = last_mouse["point"]
-        if abs(x - last_x) > MOVED_TOLERANCE or abs(y - last_y) > MOVED_TOLERANCE:
-            last_mouse.clear()  # aborts once: the next action, after the user's answer, goes ahead
-            raise AbortedByUser(
-                "ABORTED BY USER: the user moved the mouse. Stop all desktop actions and ask the user how to proceed."
-            )
-    last_mouse["time"] = now
+    aborted, mouse_watch["aborted"] = mouse_watch["aborted"], None  # aborts once: the next action goes ahead
+    if aborted is not None and now - aborted < MOVED_WINDOW_SECONDS:
+        raise AbortedByUser(
+            "ABORTED BY USER: the user moved the mouse. Stop all desktop actions and ask the user how to proceed."
+        )
+    mouse_watch["last_action"] = now
+
+
+def _watch_mouse() -> None:
+    """Fail-safe 2, in a daemon thread: see MOVED_SAMPLES."""
+    previous = _mouse_global()
+    while True:
+        time.sleep(MOVED_SAMPLE_SECONDS)
+        current = _mouse_global()
+        moved = max(abs(current[0] - previous[0]), abs(current[1] - previous[1])) > MOVED_TOLERANCE
+        active = time.monotonic() - mouse_watch["last_action"] < MOVED_WINDOW_SECONDS
+        mouse_watch["moved"] = mouse_watch["moved"] + 1 if moved and active and not mouse_watch["posted"] else 0
+        mouse_watch["posted"] = False
+        if mouse_watch["moved"] >= MOVED_SAMPLES:
+            mouse_watch.update(moved=0, aborted=time.monotonic())
+        previous = current
 
 
 def _app_at(x: float, y: float):
@@ -453,7 +473,7 @@ def _post_mouse(event_type: int, x: float, y: float, button: int, click_state: i
     if flags:
         Quartz.CGEventSetFlags(event, flags)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-    last_mouse["point"] = point
+    mouse_watch["posted"] = True
 
 
 def _move_to(x: float, y: float) -> None:

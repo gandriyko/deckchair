@@ -163,15 +163,24 @@ global_x, global_y = server._mouse_global()
 scale = server._points_per_pixel()
 assert abs(local_x - width // 2) <= 1 and abs(local_y - height // 2) <= 1, (local_x, local_y)
 assert abs(global_x - (left + width // 2 * scale)) <= 1, (global_x, left, scale)
-# fail-safe 2: the user moves the mouse away from where Deckchair put it -> the next action aborts, once
+# fail-safe 2: a brief touch doesn't abort; the user moving the mouse for over 2 s aborts the next action, once
+server._check_abort()
 Quartz.CGWarpMouseCursorPosition((global_x + 100, global_y + 100))
+time.sleep(server.MOVED_SAMPLE_SECONDS * (server.MOVED_SAMPLES + 0.5))
+server._check_abort()
+for step in range(4 * (server.MOVED_SAMPLES + 2)):
+    # one direction, 4 steps per sample: every sample sees a new position whatever the timing jitter
+    Quartz.CGWarpMouseCursorPosition((global_x + 2 * server.MOVED_TOLERANCE * step / 3, global_y))
+    time.sleep(0.25 * server.MOVED_SAMPLE_SECONDS)
+    if server.mouse_watch["aborted"]:
+        break  # moving on would count toward a second abort
 try:
     server._check_abort()
     raise AssertionError("mouse moved by the user, not aborted")
 except server.AbortedByUser:
     pass
 server._check_abort()
-print("fail-safe: a user-moved mouse aborts the next action once")
+print("fail-safe: a brief touch passes; moving the mouse for over 2 s aborts the next action once")
 Quartz.CGWarpMouseCursorPosition(original)
 print(f"coordinates: {int(bounds.size.width)}x{int(bounds.size.height)} pt display, {scale:.3f} pt per "
       f"screenshot pixel; move({width // 2}, {height // 2}) lands at ({global_x:.0f}, {global_y:.0f}) pt")

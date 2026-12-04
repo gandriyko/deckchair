@@ -40,7 +40,7 @@ sandbox and no undo. Act like a careful human operator.
 - **Zoom is for reading only.** Its pixels are not click points. To click something you saw in a zoom,
   take its point from `find_text` or the screenshot.
 - **Stop on abort.** An error with `ABORTED BY USER` means the user pushed the mouse into a corner
-  or moved it away from where Deckchair put it.
+  or kept moving it for over 2 s.
   Stop all desktop actions at once, take no screenshot, and ask the user how to proceed.
 - **Lock error.** "Deckchair is already in use by another process" means another session drives the
   desktop. Tell the user the PID from the message; do not kill it yourself.
