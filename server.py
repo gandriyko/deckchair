@@ -945,8 +945,10 @@ def wait(seconds: float, screenshot: bool = True) -> Image | str:
     """Wait without acting (a report loading, RDP redrawing, holding the final state for a video), then return a
     screenshot. Up to 30 s. screenshot=False returns 'ok' instead, e.g. to hold the last frame of a video."""
     _check_abort()
-    time.sleep(min(max(seconds, 0), 30))
-    _check_abort()
+    deadline = time.monotonic() + min(max(seconds, 0), 30)
+    while time.monotonic() < deadline:
+        time.sleep(max(0, min(0.1, deadline - time.monotonic())))
+        _check_abort()  # the fail-safe stops a long wait at once, not at its end
     return _finish(screenshot)
 
 

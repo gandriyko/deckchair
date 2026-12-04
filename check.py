@@ -188,6 +188,21 @@ assert last["tool"] == "wait" and last["args"] == {"seconds": 0.5} and last["res
 assert {"time", "pid", "app"} <= last.keys(), last
 print(f"wait: {waited:.1f} s; log: {len(aborted)} aborted calls and the wait in {server._log_path()}")
 
+# the fail-safe stops a long wait at once: an abort 0.3 s in ends wait(10) within ~0.4 s
+real_check_abort = server._check_abort
+abort_at = time.monotonic() + 0.3
+server._check_abort = lambda: (_ for _ in ()).throw(server.AbortedByUser("test")) if time.monotonic() > abort_at else None
+start = time.perf_counter()
+try:
+    server.wait(10, screenshot=False)
+    raise AssertionError("wait not aborted")
+except server.AbortedByUser:
+    pass
+server._check_abort = real_check_abort
+waited = time.perf_counter() - start
+assert waited < 1, waited
+print(f"wait: an abort mid-wait stops it after {waited:.1f} s")
+
 tools = {tool.name: tool.inputSchema for tool in asyncio.run(server.mcp.list_tools())}
 assert set(tools["click"]["properties"]) == {"x", "y", "button", "clicks", "modifiers", "screenshot"}, tools["click"]
 quiet = asyncio.run(server.mcp.call_tool("move", {"x": width // 2, "y": height // 2, "screenshot": False}))
