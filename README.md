@@ -24,7 +24,7 @@ A single-file MCP server that gives Claude Code (or any MCP client) eyes and han
 - 🔌 **Works on any Claude plan.** Claude Code's built-in computer use needs Pro / Max / Ultra; Deckchair is a plain MCP server.
 - 👀 **Every action shows its result.** Each click, key and scroll returns a fresh screenshot.
 - 📐 **Any display size.** Screenshots are at most 1568 px on the long edge; the agent clicks in screenshot pixels and Deckchair scales them to the screen, from a 13" laptop to a 5K monitor.
-- 🛑 **You can always stop it.** Push the mouse into any screen corner and every action aborts.
+- 🛑 **You can always stop it.** Push the mouse into any screen corner, or just move it, and every action aborts.
 - 🔒 **One driver at a time.** A lock keeps two sessions from fighting over the mouse.
 - 🔎 **Reads the screen exactly.** OCR returns the text and where it is, so numbers aren't guessed from pixels.
 - 🪶 **One file, four dependencies.** `server.py` with `mcp` and the PyObjC frameworks Quartz, Vision and ScreenCaptureKit, run by `uv`.
@@ -91,7 +91,7 @@ The server runs as a child of your terminal, so macOS asks about the terminal ap
 
 ## Safety
 
-- **Fail-safe.** Before every action, and before every typed character, Deckchair checks the mouse. In a corner of any display it refuses with `ABORTED BY USER`, and the agent stops and asks. Hold the mouse there until the agent stops.
+- **Fail-safe.** Before every action, and before every typed character, Deckchair checks the mouse. In a corner of any display it refuses with `ABORTED BY USER`, and the agent stops and asks. Hold the mouse there until the agent stops. Moving the mouse works too: if it is more than 20 pt away from where Deckchair last put it, within 60 s of the last action, the next action refuses the same way, once (between agent turns you use the Mac freely).
 - **One process.** The first tool call takes a lock (`$TMPDIR/deckchair.lock`, holding the PID). Another session gets an error naming that PID. The lock goes away when the session exits.
 - **Action log.** Every acting call (click, type, key, scroll, drag, app switch, wait, files, recording) is appended to `~/.deckchair/actions-YYYY-MM-DD.jsonl`, one JSON line per call and one file per day: time, process, tool, arguments, front app, result or error. Appending costs ~50 µs whatever the file size. Typed text is in the log. Looking (`screenshot`, `zoom`, `find_text`) is not logged.
 - **App allowlist.** Set `DECKCHAIR_APPS` to the apps the agent may act in: bundle ids or names, comma-separated. `click`, `move`, `drag` and `scroll` check the app whose window lies under each point; `key` and `type_text` (before every character) check the front app. Anything else is refused with `NOT ALLOWED`. Outside app windows (menu bar, Dock, popup menus) the front app counts. Unset, every app is allowed. `activate_app`, screenshots and OCR are not limited.

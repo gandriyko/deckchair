@@ -163,6 +163,15 @@ global_x, global_y = server._mouse_global()
 scale = server._points_per_pixel()
 assert abs(local_x - width // 2) <= 1 and abs(local_y - height // 2) <= 1, (local_x, local_y)
 assert abs(global_x - (left + width // 2 * scale)) <= 1, (global_x, left, scale)
+# fail-safe 2: the user moves the mouse away from where Deckchair put it -> the next action aborts, once
+Quartz.CGWarpMouseCursorPosition((global_x + 100, global_y + 100))
+try:
+    server._check_abort()
+    raise AssertionError("mouse moved by the user, not aborted")
+except server.AbortedByUser:
+    pass
+server._check_abort()
+print("fail-safe: a user-moved mouse aborts the next action once")
 Quartz.CGWarpMouseCursorPosition(original)
 print(f"coordinates: {int(bounds.size.width)}x{int(bounds.size.height)} pt display, {scale:.3f} pt per "
       f"screenshot pixel; move({width // 2}, {height // 2}) lands at ({global_x:.0f}, {global_y:.0f}) pt")
