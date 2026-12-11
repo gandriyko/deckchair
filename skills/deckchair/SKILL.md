@@ -53,7 +53,9 @@ sandbox and no undo. Act like a careful human operator.
   Terminal), prints `OK` or `MISSING` for each permission, never opens a window and exits 0 when both are
   granted. On `MISSING`, stop and ask the user to run `permissions.sh` without flags in that app: it opens
   System Settings at each missing permission and waits for Enter, which you cannot press. After a grant
-  the user restarts the app and starts a new session. Never run the interactive mode yourself.
+  the user restarts the app and starts a new session. Never run the interactive mode yourself. If it names
+  `claude (Claude Code's background daemon ...)`, granting the terminal won't help: ask the user to `/exit`
+  and resume the session from the terminal app.
 - **The overlay.** When the user asks to see your actions on screen, call `overlay_panel(show=True)`; to
   hide them, `overlay_panel(show=False)`. The panel names each action in the bottom-right corner. Screenshots
   leave it out and your clicks pass through it: ignore it. The user may click it away; nothing changes for you.

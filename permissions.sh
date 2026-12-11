@@ -43,15 +43,30 @@ app_from_path() {
   esac
 }
 
+# Claude Code can host a session in its background daemon (`claude daemon run`, `claude --bg-pty-host`),
+# a child of launchd. The terminal tab only shows that session: macOS asks about the claude binary, so
+# the terminal's permissions don't count. Spot it on the way up.
+daemon=0
 if [[ -z $app ]]; then
   pid=$$
   while (( pid > 1 )); do
     app=$(app_from_path "$(ps -o comm= -p $pid)")
     [[ -n $app ]] && { how="process tree"; break; }
+    [[ $(ps -o command= -p $pid) == *claude*(" daemon run"|--bg-pty-host)* ]] && daemon=1
     pid=$(ps -o ppid= -p $pid | tr -d ' ')
     [[ -n $pid ]] || break
   done
 fi
+if [[ -z $app ]] && (( daemon )); then
+  app="claude"
+  how="Claude Code's background daemon, not a terminal app"
+fi
+
+daemon_advice() {
+  print "This session runs in Claude Code's background daemon, so a terminal's permissions don't apply."
+  print "Exit it (/exit) and resume it from the terminal app: claude --resume <session id>"
+  print "(Granting the claude binary itself works only until the next Claude Code update moves it.)"
+}
 
 # The tree breaks under tmux, screen or ssh: the server's parent is launchd. Fall back to the
 # environment, which the terminal sets for its children.
@@ -99,7 +114,7 @@ if [[ $mode == check ]]; then
   report $ax $sr
   (( ax && sr )) && exit 0
   print
-  print "Ask the user to run, in $app: $script"
+  if (( daemon )); then daemon_advice; else print "Ask the user to run, in $app: $script"; fi
   exit 1
 fi
 
@@ -109,6 +124,12 @@ if (( ax && sr )); then
   print
   print "All permissions are granted. Nothing to do."
   exit 0
+fi
+
+if (( daemon )); then
+  print
+  daemon_advice
+  exit 1
 fi
 
 if [[ ! -t 0 ]]; then

@@ -112,7 +112,7 @@ macOS grants Accessibility (mouse, keyboard) and Screen Recording (screenshots, 
 ~/Projects/deckchair/permissions.sh --app kitty   # name the app if detection is wrong
 ```
 
-After a grant, quit and reopen the app. Under Herdr, the app is **Herdr Core**, not Ghostty.
+After a grant, quit and reopen the app. Under Herdr, the app is **Herdr Core**, not Ghostty. If Claude Code moved the session to its background daemon, no terminal's permissions apply: the helper says so; exit and resume the session from the terminal.
 
 By hand: **System Settings → Privacy & Security**, turn the app on in **Accessibility** and in **Screen Recording**.
 
