@@ -414,7 +414,7 @@ def _overlay_pids() -> set[int]:
 
 
 def _run_overlay() -> None:
-    """The overlay process: a non-activating panel at the top centre of the main display, above every window
+    """The overlay process: a non-activating panel in the bottom-right corner of the main display, above every window
     and on every Space. It never takes focus, so keys still reach the front app. Commands come as JSON lines on
     stdin; a busy or hide command is acknowledged with its seq on stdout. Ends on a click or when stdin closes."""
     app = AppKit.NSApplication.sharedApplication()
@@ -472,8 +472,8 @@ def _run_overlay() -> None:
         hint.setFrameOrigin_((20, 10))
         label.setFrameOrigin_((20, 14 + hint.frame().size.height))
         screen = AppKit.NSScreen.screens()[0].visibleFrame()  # the display with the menu bar
-        x = screen.origin.x + (screen.size.width - width) / 2
-        y = screen.origin.y + screen.size.height - height - 6
+        x = screen.origin.x + screen.size.width - width - 16  # bottom-right, above the Dock
+        y = screen.origin.y + 16
         panel.setFrame_display_(((x, y), (width, height)), True)
         view.setFrame_(((0, 0), (width, height)))
         panel.orderFrontRegardless()
