@@ -447,10 +447,13 @@ def _run_overlay() -> None:
     view = OverlayView.alloc().initWithFrame_(((0, 0), (300, 30)))
     view.setWantsLayer_(True)
     view.layer().setCornerRadius_(10)
-    view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.94).CGColor())
+    view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.72).CGColor())
     view.layer().setBorderWidth_(2)
     view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
-    # one label per listed action, oldest first; the newest is the last, larger and brighter
+    # one label per listed action, oldest first; the newest is the last and larger. The action in progress is
+    # orange, finished ones grey
+    ACTIVE_COLOR = AppKit.NSColor.systemOrangeColor()
+    DONE_COLOR = AppKit.NSColor.colorWithWhite_alpha_(0.75, 1)
     labels = []
     for index in range(OVERLAY_LINES):
         label = AppKit.NSTextField.labelWithString_("")
@@ -459,7 +462,7 @@ def _run_overlay() -> None:
         label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(
             15 if newest else 13, AppKit.NSFontWeightSemibold if newest else AppKit.NSFontWeightRegular
         ))
-        label.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 1 if newest else 0.6))
+        label.setTextColor_(DONE_COLOR)
         view.addSubview_(label)
         labels.append(label)
     hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
@@ -504,10 +507,12 @@ def _run_overlay() -> None:
         if message["command"] == "busy":
             panel.setIgnoresMouseEvents_(True)
             show(message["text"])
+            labels[-1].setTextColor_(ACTIVE_COLOR)
         elif message["command"] == "hide":
             panel.orderOut_(None)
             state["history"] = []
         elif message["command"] == "idle":
+            labels[-1].setTextColor_(DONE_COLOR)
             later(OVERLAY_CLICKABLE_SECONDS, generation, lambda: panel.setIgnoresMouseEvents_(False))
             later(OVERLAY_HIDE_SECONDS, generation, lambda: (panel.orderOut_(None), state.update(history=[])))
         if message["command"] in {"busy", "hide"}:
