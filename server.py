@@ -55,6 +55,7 @@ CLIPBOARD_SYNC_SECONDS = 1.0
 OVERLAY_ENABLED = os.environ.get("DECKCHAIR_OVERLAY", "0") == "1"
 OVERLAY_HIDE_SECONDS = 15
 OVERLAY_WIDTH = 360
+OVERLAY_LINES = 5  # the last actions stay listed: quick steps would replace each other before anyone reads them
 OVERLAY_CLICKABLE_SECONDS = 0.5  # after an action: the agent's posted clicks must not land on the panel
 OVERLAY_ACK_SECONDS = 0.3
 OVERLAY_START_SECONDS = 5
@@ -449,18 +450,25 @@ def _run_overlay() -> None:
     view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.94).CGColor())
     view.layer().setBorderWidth_(2)
     view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
-    label = AppKit.NSTextField.labelWithString_("")
-    label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(15, AppKit.NSFontWeightSemibold))
-    label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
-    label.setTextColor_(AppKit.NSColor.whiteColor())
+    # one label per listed action, oldest first; the newest is the last, larger and brighter
+    labels = []
+    for index in range(OVERLAY_LINES):
+        label = AppKit.NSTextField.labelWithString_("")
+        label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        newest = index == OVERLAY_LINES - 1
+        label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(
+            15 if newest else 13, AppKit.NSFontWeightSemibold if newest else AppKit.NSFontWeightRegular
+        ))
+        label.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 1 if newest else 0.6))
+        view.addSubview_(label)
+        labels.append(label)
     hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
     hint.setFont_(AppKit.NSFont.systemFontOfSize_(11))
     hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 0.6))
     hint.sizeToFit()
-    view.addSubview_(label)
     view.addSubview_(hint)
     panel.setContentView_(view)
-    state = {"generation": 0}
+    state = {"generation": 0, "history": []}
 
     def later(seconds: float, generation: int, action) -> None:
         def run():
@@ -469,14 +477,20 @@ def _run_overlay() -> None:
         threading.Timer(seconds, lambda: AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(run)).start()
 
     def show(text: str) -> None:
-        label.setStringValue_(text)
-        label.sizeToFit()
+        history = state["history"] = (state["history"] + [text])[-OVERLAY_LINES:]
         # one fixed width, so the panel doesn't jump from action to action; long text ends in "…"
         width = OVERLAY_WIDTH
-        label.setFrameSize_((width - 32, label.frame().size.height))
-        height = label.frame().size.height + hint.frame().size.height + 20
         hint.setFrameOrigin_((16, 8))
-        label.setFrameOrigin_((16, 12 + hint.frame().size.height))
+        y = 12 + hint.frame().size.height
+        # bottom up: the newest action sits just above the hint, older ones above it; the panel grows upwards
+        for label, line in zip(reversed(labels), reversed([""] * (OVERLAY_LINES - len(history)) + history)):
+            label.setHidden_(not line)
+            if line:
+                label.setStringValue_(line)
+                label.sizeToFit()
+                label.setFrame_(((16, y), (width - 32, label.frame().size.height)))
+                y += label.frame().size.height + 2
+        height = y + 8
         screen = AppKit.NSScreen.screens()[0].visibleFrame()  # the display with the menu bar
         x = screen.origin.x + screen.size.width - width - 16  # bottom-right, above the Dock
         y = screen.origin.y + 16
@@ -492,9 +506,10 @@ def _run_overlay() -> None:
             show(message["text"])
         elif message["command"] == "hide":
             panel.orderOut_(None)
+            state["history"] = []
         elif message["command"] == "idle":
             later(OVERLAY_CLICKABLE_SECONDS, generation, lambda: panel.setIgnoresMouseEvents_(False))
-            later(OVERLAY_HIDE_SECONDS, generation, lambda: panel.orderOut_(None))
+            later(OVERLAY_HIDE_SECONDS, generation, lambda: (panel.orderOut_(None), state.update(history=[])))
         if message["command"] in {"busy", "hide"}:
             print(message["seq"], flush=True)
 
