@@ -10,7 +10,7 @@ Deckchair checks before every action and before every typed character. Only the 
 
 ## See what it does
 
-Ask the agent to show the panel (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1`, to see each action in a panel in the bottom-right corner of the main display, in plain words: "Click at 700, 330", "Type: SELECT …", "Press Cmd+Enter", "Open Siesta". The last 5 actions stay listed, the newest at the bottom, so quick steps stay readable. The action in progress is orange, finished ones are grey. The panel stays 15 s after the last action. Off by default.
+Ask the agent to show the panel (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1`, to see each action in a panel in the bottom-right corner of the main display, in plain words: "Click at 700, 330", "Type: SELECT …", "Press Cmd+Enter", "Open Siesta". The last 5 actions stay listed, the newest at the bottom, so quick steps stay readable. The action in progress is orange, finished ones are grey. The panel stays 8 s after the last action. Off by default.
 
 - It never takes focus: keys still go to the front app.
 - During an action, clicks pass through it to the app below. Between actions, a click on it hides it until the agent shows it again.

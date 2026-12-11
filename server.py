@@ -53,7 +53,7 @@ CLIPBOARD_SYNC_SECONDS = 1.0
 # The overlay: a panel on top of every window that tells the user the action in progress. DECKCHAIR_OVERLAY=1
 # turns it on at start; the `overlay` tool turns it on or off; a click on it turns it off.
 OVERLAY_ENABLED = os.environ.get("DECKCHAIR_OVERLAY", "0") == "1"
-OVERLAY_HIDE_SECONDS = 15
+OVERLAY_HIDE_SECONDS = 8
 OVERLAY_WIDTH = 360
 OVERLAY_SCROLL_SECONDS = 0.25  # a new action slides in, the older ones move up
 OVERLAY_LINES = 5  # the last actions stay listed: quick steps would replace each other before anyone reads them
