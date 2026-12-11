@@ -27,8 +27,10 @@ sandbox and no undo. Act like a careful human operator.
   not on it, call `list_displays`, then `use_display(index)`; coordinates are then relative to that
   display. `find_text` on each display finds which one holds a window.
 - **Bring the app to the front first.** Another window (the terminal) may hold focus. Call
-  `activate_app("Windows App")` (any app name or bundle id; a running app without a bundle id, such as
-  a binary started from a terminal, goes by its process name), then check the screenshot shows it in front.
+  `activate_app("Windows App")` (any app name or bundle id), then check the screenshot shows it in front.
+  A running binary without a bundle id (started from a terminal) goes by its process name. If several
+  running apps match, it refuses and lists them: pass the exact name or the bundle id. A program that has
+  just started may not be listed yet: retry in 2 s.
 - **Read, don't guess.** For values (amounts, dates, account numbers) call `find_text` with a `region`
   around them and quote its text. A region is faster (~0.3 s) than the full screen (~2 s). For small text you only need to look at, use `zoom`.
 - **Click by label.** `find_text("Trial Balance")` returns the click point of the match itself; prefer it
@@ -52,6 +54,8 @@ sandbox and no undo. Act like a careful human operator.
   granted. On `MISSING`, stop and ask the user to run `permissions.sh` without flags in that app: it opens
   System Settings at each missing permission and waits for Enter, which you cannot press. After a grant
   the user restarts the app and starts a new session. Never run the interactive mode yourself.
+- **The overlay.** With `DECKCHAIR_OVERLAY=1` a panel at the top centre of the screen names each action. Screenshots
+  leave it out and your clicks pass through it: ignore it. The user may click it away; nothing changes for you.
 - **Lock error.** "Deckchair is already in use by another process" means another session drives the
   desktop. Tell the user the PID from the message; do not kill it yourself.
 - **Allowed apps only.** An error with `NOT ALLOWED` means the app under the point (mouse) or in front

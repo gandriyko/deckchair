@@ -24,6 +24,7 @@ A single-file MCP server that gives an AI agent (Claude Code, Codex or any MCP c
 - 🔌 **Any agent, any plan.** A plain stdio MCP server: no built-in computer use needed.
 - 👀 **Every action shows its result.** Each click, key and scroll returns a fresh screenshot.
 - 🔎 **Reads the screen exactly.** OCR returns text and its position, so numbers aren't guessed from pixels.
+- 🪧 **See what it does, on request.** Turn on a panel above every window that names each action: "Click at 700, 330", "Press Cmd+Enter".
 - 🛑 **You can always stop it.** Push the mouse into the top-left screen corner and every action aborts.
 - 🪶 **One file.** `server.py`, run by `uv`.
 
@@ -90,6 +91,15 @@ Set `DECKCHAIR_APPS` to the apps the agent may act in. Anything else is refused.
 ```sh
 claude mcp add -s user -e DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv run --script ~/Projects/deckchair/server.py
 codex mcp add --env DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv run --script ~/Projects/deckchair/server.py
+```
+
+### Show the actions on screen
+
+The panel is off by default. `DECKCHAIR_OVERLAY=1` turns it on; a click on the panel hides it until the server restarts. Details: [Safety](docs/safety.md#see-what-it-does).
+
+```sh
+claude mcp add -s user -e DECKCHAIR_OVERLAY=1 deckchair -- uv run --script ~/Projects/deckchair/server.py
+codex mcp add --env DECKCHAIR_OVERLAY=1 deckchair -- uv run --script ~/Projects/deckchair/server.py
 ```
 
 ## macOS permissions

@@ -94,3 +94,7 @@ unless asked. The remote is `git@github-gandriyko:gandriyko/deckchair.git` (SSH 
   rules come from the `browser-qa` skill (`~/.claude/skills/browser-qa/SKILL.md`, section 6).
 - **Focus.** A terminal multiplexer (Herdr) can take focus after file edits; the agent re-activates
   the target app with `activate_app` before acting.
+- **Overlay.** An AppKit window needs the main thread and a run loop; the MCP server has neither, so the panel
+  is a child process (`server.py --overlay`) fed JSON lines on stdin. `busy` and `hide` wait for an ack (the
+  seq on stdout): the panel must ignore mouse events before the action posts a click, or the click lands on
+  it and turns it off. Captures exclude its PID (`_overlay_pids`), like the password managers.

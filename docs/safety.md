@@ -8,6 +8,14 @@ Push the mouse into the top-left corner of any display. Every action refuses wit
 
 Deckchair checks before every action and before every typed character. Only the top-left corner counts: moving the mouse stops nothing, and the other corners stay free for hot corners.
 
+## See what it does
+
+Set `DECKCHAIR_OVERLAY=1` to see each action in a panel at the top centre of the main display, in plain words: "Click at 700, 330", "Type: SELECT …", "Press Cmd+Enter", "Open Siesta". It stays 8 s after the last action. Off by default.
+
+- It never takes focus: keys still go to the front app.
+- During an action, clicks pass through it to the app below. Between actions, a click on it hides it until the server restarts.
+- Screenshots, `zoom` and `find_text` leave it out, so the agent never sees it. It hides while a screen recording runs: the `screencapture` CLI can't leave a window out.
+
 ## One driver at a time
 
 The first tool call takes a lock: `$TMPDIR/deckchair.lock`, holding the PID. Another session gets an error naming that PID. The lock goes away when the session exits.

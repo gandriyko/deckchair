@@ -10,9 +10,11 @@ import json
 import math
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -48,6 +50,13 @@ CORNER_TOLERANCE = 1
 RDP_APPS = {"com.microsoft.rdc.macos"}
 CLIPBOARD_SYNC_SECONDS = 1.0
 # Apps the agent may act in: bundle ids or names, comma-separated. Unset or empty: every app.
+# The overlay: a panel on top of every window that tells the user the action in progress. Off unless
+# DECKCHAIR_OVERLAY=1; a click on it turns it off until the server restarts.
+OVERLAY_ENABLED = os.environ.get("DECKCHAIR_OVERLAY", "0") == "1"
+OVERLAY_HIDE_SECONDS = 8
+OVERLAY_CLICKABLE_SECONDS = 0.5  # after an action: the agent's posted clicks must not land on the panel
+OVERLAY_ACK_SECONDS = 0.3
+OVERLAY_START_SECONDS = 5
 ALLOWED_APPS = {app.strip() for app in os.environ.get("DECKCHAIR_APPS", "").split(",") if app.strip()}
 # Password managers: the agent never acts in, activates or sees them; captures hide their windows.
 # Matched by bundle id or by name, so a wrong or changed bundle id is still caught by the name.
@@ -90,6 +99,7 @@ selected_display = [Quartz.CGMainDisplayID()]
 sck_displays = {}
 sck_blocked = {}
 last_capture_api = [""]
+overlay = {"process": None, "off": not OVERLAY_ENABLED, "seq": 0}
 SCK_TIMEOUT_SECONDS = 10
 
 # RDP/VM clients read modifier state from the HID system state; events without this source don't update it
@@ -295,6 +305,7 @@ def _logged(tool):
             "args": dict(signature.bind(*args, **kwargs).arguments),
             "app": _frontmost_app(),
         }
+        _overlay_busy(tool.__name__, entry["args"])
         try:
             result = tool(*args, **kwargs)
             entry["result"] = result if isinstance(result, str) else "ok"
@@ -303,11 +314,192 @@ def _logged(tool):
             entry["error"] = str(error)
             raise
         finally:
+            _overlay_send("idle")
             LOG_DIR.mkdir(parents=True, exist_ok=True)
             with _log_path(started).open("a", encoding="utf-8") as log:
                 log.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     return wrapper
+
+
+def _overlay_send(command: str, text: str = "", ack: bool = False) -> None:
+    """Send a command to the overlay process; with ack, wait until it has applied it. The overlay is a child
+    process (`server.py --overlay`): an AppKit window needs the main thread and its run loop, and this server
+    has neither. A click on the panel ends that process: the overlay stays off until the server restarts."""
+    if overlay["off"]:
+        return
+    first = overlay["process"] is None
+    if first:
+        overlay["process"] = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "--overlay"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
+        )
+    process = overlay["process"]
+    if process.poll() is not None:
+        overlay["off"] = True
+        return
+    overlay["seq"] += 1
+    try:
+        process.stdin.write(json.dumps({"command": command, "text": text, "seq": overlay["seq"]}) + "\n")
+        process.stdin.flush()
+    except OSError:
+        overlay["off"] = True
+        return
+    if not ack:
+        return
+    # ponytail: no answer in time means no answer; the action goes ahead and the panel may take a click
+    deadline = time.monotonic() + (OVERLAY_START_SECONDS if first else OVERLAY_ACK_SECONDS)
+    while (left := deadline - time.monotonic()) > 0 and select.select([process.stdout], [], [], left)[0]:
+        line = process.stdout.readline()
+        if not line:
+            overlay["off"] = True
+            return
+        if line.strip() == str(overlay["seq"]):
+            return
+
+
+def _overlay_busy(tool: str, args: dict) -> None:
+    """Show the action on the panel, which lets clicks through until the action ends. Hidden while recording:
+    the screencapture CLI can't leave a window out of the video."""
+    if recording or tool == "start_recording":
+        _overlay_send("hide", ack=True)
+        return
+    _overlay_send("busy", _describe_action(tool, args), ack=True)
+
+
+def _describe_action(tool: str, args: dict) -> str:
+    """The action in plain words for the overlay: "Click at 700, 330", "Press Cmd+Enter"."""
+    def short(text: str, limit: int = 40) -> str:
+        text = " ".join(str(text).split())
+        return text if len(text) <= limit else text[: limit - 1] + "…"
+
+    def keys(combo: str) -> str:
+        return "+".join(part if len(part) == 1 and not part.isalpha() else part.capitalize() for part in combo.split("+"))
+
+    if tool == "click":
+        kind = {"right": "Right-click", "middle": "Middle-click"}.get(args.get("button", "left"), "Click")
+        if args.get("clicks", 1) == 2:
+            kind = "Double-click"
+        if args.get("modifiers"):
+            kind = f"{keys(args['modifiers'])}+{kind.lower()}"
+        return f"{kind} at {args['x']}, {args['y']}"
+    if tool == "move":
+        return f"Move the mouse to {args['x']}, {args['y']}"
+    if tool == "drag":
+        return f"Drag from {args['from_x']}, {args['from_y']} to {args['to_x']}, {args['to_y']}"
+    if tool == "scroll":
+        amount = args["amount"]
+        return f"Scroll {'up' if amount > 0 else 'down'} {abs(amount)} at {args['x']}, {args['y']}"
+    if tool == "type_text":
+        return f"Type: {short(args['text'])}"
+    if tool == "key":
+        hold = args.get("hold") or 0
+        return f"Hold {keys(args['keys'])} for {hold:g} s" if hold else f"Press {keys(args['keys'])}"
+    if tool == "activate_app":
+        return f"Open {short(args['name'])}"
+    if tool == "wait":
+        return f"Wait {args['seconds']:g} s"
+    if tool == "save_screenshot":
+        return f"Save a screenshot: {short(Path(args['path']).name)}"
+    if tool == "use_display":
+        return f"Switch to display {args['index']}"
+    if tool == "stop_recording":
+        return "Stop the recording"
+    return short(tool.replace("_", " ").capitalize())
+
+
+def _overlay_pids() -> set[int]:
+    process = overlay["process"]
+    return {process.pid} if process and process.poll() is None else set()
+
+
+def _run_overlay() -> None:
+    """The overlay process: a non-activating panel at the top centre of the main display, above every window
+    and on every Space. It never takes focus, so keys still reach the front app. Commands come as JSON lines on
+    stdin; a busy or hide command is acknowledged with its seq on stdout. Ends on a click or when stdin closes."""
+    app = AppKit.NSApplication.sharedApplication()
+    app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
+
+    class OverlayView(AppKit.NSView):
+        def acceptsFirstMouse_(self, event):
+            return True
+
+        def mouseDown_(self, event):
+            os._exit(0)
+
+    style = AppKit.NSWindowStyleMaskBorderless | AppKit.NSWindowStyleMaskNonactivatingPanel
+    panel = AppKit.NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
+        ((0, 0), (300, 30)), style, AppKit.NSBackingStoreBuffered, False
+    )
+    panel.setLevel_(AppKit.NSStatusWindowLevel)
+    panel.setOpaque_(False)
+    panel.setBackgroundColor_(AppKit.NSColor.clearColor())
+    panel.setHasShadow_(True)
+    panel.setHidesOnDeactivate_(False)
+    panel.setCollectionBehavior_(
+        AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces | AppKit.NSWindowCollectionBehaviorStationary
+        | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary | AppKit.NSWindowCollectionBehaviorIgnoresCycle
+    )
+    view = OverlayView.alloc().initWithFrame_(((0, 0), (300, 30)))
+    view.setWantsLayer_(True)
+    view.layer().setCornerRadius_(14)
+    view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.94).CGColor())
+    view.layer().setBorderWidth_(2)
+    view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
+    label = AppKit.NSTextField.labelWithString_("")
+    label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(20, AppKit.NSFontWeightSemibold))
+    label.setTextColor_(AppKit.NSColor.whiteColor())
+    hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
+    hint.setFont_(AppKit.NSFont.systemFontOfSize_(12))
+    hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 0.6))
+    hint.sizeToFit()
+    view.addSubview_(label)
+    view.addSubview_(hint)
+    panel.setContentView_(view)
+    state = {"generation": 0}
+
+    def later(seconds: float, generation: int, action) -> None:
+        def run():
+            if state["generation"] == generation:
+                action()
+        threading.Timer(seconds, lambda: AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(run)).start()
+
+    def show(text: str) -> None:
+        label.setStringValue_(text)
+        label.sizeToFit()
+        width = max(label.frame().size.width, hint.frame().size.width) + 40
+        height = label.frame().size.height + hint.frame().size.height + 24
+        hint.setFrameOrigin_((20, 10))
+        label.setFrameOrigin_((20, 14 + hint.frame().size.height))
+        screen = AppKit.NSScreen.screens()[0].visibleFrame()  # the display with the menu bar
+        x = screen.origin.x + (screen.size.width - width) / 2
+        y = screen.origin.y + screen.size.height - height - 6
+        panel.setFrame_display_(((x, y), (width, height)), True)
+        view.setFrame_(((0, 0), (width, height)))
+        panel.orderFrontRegardless()
+
+    def handle(message: dict) -> None:
+        state["generation"] += 1
+        generation = state["generation"]
+        if message["command"] == "busy":
+            panel.setIgnoresMouseEvents_(True)
+            show(message["text"])
+        elif message["command"] == "hide":
+            panel.orderOut_(None)
+        elif message["command"] == "idle":
+            later(OVERLAY_CLICKABLE_SECONDS, generation, lambda: panel.setIgnoresMouseEvents_(False))
+            later(OVERLAY_HIDE_SECONDS, generation, lambda: panel.orderOut_(None))
+        if message["command"] in {"busy", "hide"}:
+            print(message["seq"], flush=True)
+
+    def read_commands() -> None:
+        for line in sys.stdin:
+            message = json.loads(line)
+            AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(lambda message=message: handle(message))
+        os._exit(0)  # the server is gone
+
+    threading.Thread(target=read_commands, daemon=True).start()
+    app.run()
 
 
 def _capture_native():
@@ -344,7 +536,8 @@ def _sck_wait(call) -> tuple:
 def _sck_content(display_id: int) -> tuple:
     """The SCDisplay and the SCRunningApplications to hide. SCShareableContent costs ~50 ms: cached, refetched
     when a display appears or the blocked apps on screen change."""
-    pids = _blocked_pids()
+    blocked = _blocked_pids()
+    pids = blocked | _overlay_pids()
     if display_id not in sck_displays or sck_blocked.get("pids") != pids:
         content, error = _sck_wait(ScreenCaptureKit.SCShareableContent.getShareableContentWithCompletionHandler_)
         if content is None:
@@ -352,7 +545,7 @@ def _sck_content(display_id: int) -> tuple:
         sck_displays.clear()
         sck_displays.update({display.displayID(): display for display in content.displays()})
         hidden = [app for app in content.applications() if app.processID() in pids]
-        if len(hidden) < len(pids):
+        if not blocked <= {app.processID() for app in hidden}:
             sck_displays.clear()
             raise RuntimeError("ScreenCaptureKit does not list a blocked app yet")
         sck_blocked.update(pids=pids, apps=hidden)
@@ -383,8 +576,8 @@ def _capture_sck(display_id: int):
 def _capture_legacy():
     capture = getattr(Quartz, "CGWindowListCreateImageFromArray", None)
     # every on-screen window except the blocked apps', front to back
-    blocked = _blocked_pids()
-    windows = [window["kCGWindowNumber"] for window in _on_screen_windows() if window["kCGWindowOwnerPID"] not in blocked]
+    hidden = _blocked_pids() | _overlay_pids()
+    windows = [window["kCGWindowNumber"] for window in _on_screen_windows() if window["kCGWindowOwnerPID"] not in hidden]
     image = capture and capture(_display_bounds(), windows, Quartz.kCGWindowImageDefault)
     if image is None:
         raise RuntimeError("Screen capture failed: grant Screen Recording to the terminal app and restart it.")
@@ -530,7 +723,10 @@ def activate_app(name: str, screenshot: bool = True) -> Image | str:
     if running and (not result or result.returncode):
         _bring_to_front(running)
     elif result.returncode:
-        raise RuntimeError(f"Cannot open {name!r}: {result.stderr.strip()}")
+        raise RuntimeError(
+            f"Cannot open {name!r}: {result.stderr.strip()} A program that has just started may not be listed yet: "
+            f"retry in 2 s."
+        )
     front = _front_app()
     if _is_blocked(front):
         # a name that resolves to a blocked app (an alias, a path): put it away again
@@ -879,14 +1075,20 @@ def _frontmost_app() -> str | None:
 
 
 def _find_running_app(name: str):
-    """A running regular app whose bundle id or name is `name` (case ignored), or None."""
-    wanted = name.lower()
-    for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
-        if app.activationPolicy() == AppKit.NSApplicationActivationPolicyProhibited:
-            continue  # agents and daemons: no windows to bring forward
-        if wanted in {(app.bundleIdentifier() or "").lower(), (app.localizedName() or "").lower()}:
-            return app
-    return None
+    """The running app whose bundle id or name is `name`, or None. Case is ignored unless several apps match:
+    then only an exact match counts ("siesta", a bare binary, next to "Siesta.app"); still several, refuse."""
+    apps = [
+        app for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications()
+        # agents and daemons: no windows to bring forward
+        if app.activationPolicy() != AppKit.NSApplicationActivationPolicyProhibited
+        and name.lower() in {(app.bundleIdentifier() or "").lower(), (app.localizedName() or "").lower()}
+    ]
+    if len(apps) > 1:
+        apps = [app for app in apps if name in {app.bundleIdentifier(), app.localizedName()}] or apps
+    if len(apps) > 1:
+        found = "; ".join(f"{app.localizedName()} ({app.bundleIdentifier()}, PID {app.processIdentifier()})" for app in apps)
+        raise RuntimeError(f"Several running apps match {name!r}: {found}. Pass the exact name or the bundle id.")
+    return apps[0] if apps else None
 
 
 def _bring_to_front(app) -> None:
@@ -1155,4 +1357,7 @@ def _stop_recording_on_exit() -> None:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    if "--overlay" in sys.argv:
+        _run_overlay()
+    else:
+        mcp.run()

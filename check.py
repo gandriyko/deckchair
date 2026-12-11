@@ -113,6 +113,25 @@ print(f"screenshot {size[0]}x{size[1]}, {len(jpeg) // 1024} KB, {elapsed_ms:.0f}
 finder = [server._find_running_app(name) for name in ("Finder", "com.apple.finder")]
 assert all(finder) and finder[0].processIdentifier() == finder[1].processIdentifier(), finder
 assert server._find_running_app("no such app, deckchair check") is None
+real_workspace = server.AppKit.NSWorkspace
+fakes = [type("App", (), {"activationPolicy": lambda self: 0, "bundleIdentifier": lambda self, b=b: b,
+                          "localizedName": lambda self, n=n: n, "processIdentifier": lambda self, p=p: p})()
+         for n, b, p in [("Siesta", "dev.siesta", 1), ("siesta", None, 2), ("SIESTA", None, 3)]]
+server.AppKit.NSWorkspace = type("Workspace", (), {"sharedWorkspace": staticmethod(
+    lambda: type("Shared", (), {"runningApplications": lambda self: fakes})())})
+try:
+    assert server._find_running_app("siesta").processIdentifier() == 2  # several match: the exact name wins
+    try:
+        server._find_running_app("Siesta ")  # nothing exact
+    except RuntimeError:
+        raise AssertionError("no match should be None, not an error")
+    try:
+        server._find_running_app("sIeStA")
+        raise AssertionError("several apps without an exact match should refuse")
+    except RuntimeError as error:
+        assert "PID 3" in str(error), error
+finally:
+    server.AppKit.NSWorkspace = real_workspace
 real_front = server._front_app
 server._front_app = lambda: type("Bare", (), {"bundleIdentifier": lambda self: None, "localizedName": lambda self: "bare"})()
 assert server._frontmost_app() == "bare", server._frontmost_app()
@@ -340,4 +359,39 @@ with tempfile.TemporaryDirectory() as folder:
             f"video: {codec} {width}x{height}, {video_seconds:.1f} s from {wall_seconds:.1f} s recorded, "
             f"move while recording {glide_seconds:.1f} s, contact sheet ok"
         )
+
+# overlay: shown during an action and hidden from captures, gone OVERLAY_HIDE_SECONDS after it, off after a click
+def overlay_windows(wait: float = 1) -> list[dict]:
+    """The overlay's windows on screen, waiting up to `wait` s for one: the window server lists it a moment late."""
+    deadline = time.monotonic() + wait
+    while True:
+        found = [w for w in server._on_screen_windows() if w["kCGWindowOwnerPID"] in server._overlay_pids()]
+        if found or time.monotonic() > deadline:
+            return found
+        time.sleep(0.05)
+
+
+if True:  # the overlay is off by default (DECKCHAIR_OVERLAY=1 turns it on): turn it on for the check
+    server.overlay["off"] = False
+    assert server._describe_action("key", {"keys": "cmd+enter"}) == "Press Cmd+Enter"
+    assert server._describe_action("click", {"x": 700, "y": 330}) == "Click at 700, 330"
+    server._overlay_busy("click", {"x": 1, "y": 2, "screenshot": False})
+    assert overlay_windows(), "overlay not shown during an action"
+    server._capture_sck(server.selected_display[0])
+    assert server._overlay_pids() <= {app.processID() for app in server.sck_blocked["apps"]}, "overlay in screenshots"
+    server._overlay_send("idle")
+    time.sleep(server.OVERLAY_HIDE_SECONDS + 0.5)
+    assert not overlay_windows(wait=0), "overlay still shown after the action"
+    server._overlay_busy("key", {"keys": "esc"})
+    server._overlay_send("idle")
+    time.sleep(server.OVERLAY_CLICKABLE_SECONDS + 0.3)
+    frame = overlay_windows()[0]["kCGWindowBounds"]
+    point = (frame["X"] + frame["Width"] / 2, frame["Y"] + frame["Height"] / 2)
+    for kind in (Quartz.kCGEventLeftMouseDown, Quartz.kCGEventLeftMouseUp):
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, Quartz.CGEventCreateMouseEvent(None, kind, point, 0))
+        time.sleep(0.05)
+    time.sleep(0.5)
+    server._overlay_busy("key", {"keys": "esc"})
+    assert server.overlay["off"] and not server._overlay_pids(), "a click didn't turn the overlay off"
+    print("overlay: plain words, shown during actions, hidden from screenshots, gone after the action, a click turns it off")
 print("OK")
