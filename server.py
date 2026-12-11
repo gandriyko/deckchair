@@ -445,30 +445,43 @@ def _run_overlay() -> None:
         AppKit.NSWindowCollectionBehaviorCanJoinAllSpaces | AppKit.NSWindowCollectionBehaviorStationary
         | AppKit.NSWindowCollectionBehaviorFullScreenAuxiliary | AppKit.NSWindowCollectionBehaviorIgnoresCycle
     )
-    view = OverlayView.alloc().initWithFrame_(((0, 0), (300, 30)))
-    view.setWantsLayer_(True)
-    view.layer().setCornerRadius_(10)
-    view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.72).CGColor())
-    view.layer().setBorderWidth_(2)
-    view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
-    # one label per listed action, oldest first, all in one font. The action in progress sits at the bottom in
-    # orange; a new one slides in below it and pushes the finished ones, grey, up and out of the panel
+    # The dark background (`card`) grows from the bottom with the lines. The window jumps to its new height at
+    # once and stays exactly as tall as the card when idle: an animated window resize jerked the lines up for a
+    # frame, and an empty transparent part would still catch clicks once the panel takes mouse events.
     ACTIVE_COLOR = AppKit.NSColor.systemOrangeColor()
     DONE_COLOR = AppKit.NSColor.colorWithWhite_alpha_(0.75, 1)
+    width = OVERLAY_WIDTH  # one fixed width, so the panel doesn't jump; long text ends in "…"
     hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
     hint.setFont_(AppKit.NSFont.systemFontOfSize_(11))
     hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 0.6))
     hint.sizeToFit()
     hint.setFrameOrigin_((16, 8))
-    view.addSubview_(hint)
-    panel.setContentView_(view)
-    width = OVERLAY_WIDTH  # one fixed width, so the panel doesn't jump; long text ends in "…"
-    base = 12 + hint.frame().size.height  # the bottom line's y
+    base = 12 + hint.frame().size.height  # the bottom line's y in the card
     probe = AppKit.NSTextField.labelWithString_("Ag")
     probe.setFont_(AppKit.NSFont.systemFontOfSize_(13))
     probe.sizeToFit()
     line_height = probe.frame().size.height
     step = line_height + 2
+
+    def card_height(lines: int) -> float:
+        return base + lines * step + 6
+
+    content = AppKit.NSView.alloc().initWithFrame_(((0, 0), (width, card_height(OVERLAY_LINES))))
+    panel.setContentView_(content)
+    card = OverlayView.alloc().initWithFrame_(((0, 0), (width, card_height(1))))
+    card.setWantsLayer_(True)
+    card.layer().setCornerRadius_(10)
+    card.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.72).CGColor())
+    card.layer().setBorderWidth_(2)
+    card.layer().setBorderColor_(ACTIVE_COLOR.CGColor())
+    content.addSubview_(card)
+    card.addSubview_(hint)
+    # the lines live in a clipped strip above the hint: a new one slides in from below the strip's bottom edge,
+    # the oldest slides out over its top edge, and neither crosses the hint
+    strip = AppKit.NSView.alloc().initWithFrame_(((0, base), (width, OVERLAY_LINES * step)))
+    strip.setWantsLayer_(True)
+    strip.layer().setMasksToBounds_(True)
+    card.addSubview_(strip)
     state = {"generation": 0, "labels": []}
 
     def later(seconds: float, generation: int, action) -> None:
@@ -477,14 +490,13 @@ def _run_overlay() -> None:
                 action()
         threading.Timer(seconds, lambda: AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(run)).start()
 
-    def panel_frame(lines: int):
+    def place_window(lines: int) -> None:
         # the display with the menu bar; the visible frame keeps it clear of a Dock on the side, the full frame
-        # puts it at the level of a Dock at the bottom (the panel's level is above the Dock's). The bottom stays
-        # put: the panel grows upwards
+        # puts it at the level of a Dock at the bottom (the panel's level is above the Dock's)
         screen = AppKit.NSScreen.screens()[0]
         visible = screen.visibleFrame()
         x = visible.origin.x + visible.size.width - width - 8
-        return (x, screen.frame().origin.y + 8), (width, base + lines * step + 6)
+        panel.setFrame_display_(((x, screen.frame().origin.y + 8), (width, card_height(lines))), True)
 
     def clear() -> None:
         panel.orderOut_(None)
@@ -497,7 +509,7 @@ def _run_overlay() -> None:
         label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
         label.setFont_(AppKit.NSFont.systemFontOfSize_(13))
         label.setTextColor_(ACTIVE_COLOR)
-        view.addSubview_(label)
+        strip.addSubview_(label)
         for older in state["labels"]:
             older.setTextColor_(DONE_COLOR)
         labels = state["labels"] + [label]
@@ -506,7 +518,11 @@ def _run_overlay() -> None:
 
         def place(item, index_from_bottom: int, animated: bool) -> None:
             target = item.animator() if animated else item
-            target.setFrame_(((16, base + index_from_bottom * step), (width - 32, line_height)))
+            target.setFrame_(((16, index_from_bottom * step), (width - 32, line_height)))
+
+        def resize_card(animated: bool) -> None:
+            target = card.animator() if animated else card
+            target.setFrame_(((0, 0), (width, card_height(len(kept)))))
 
         if not panel.isVisible():
             # a fresh start: no motion, the panel just appears
@@ -514,17 +530,18 @@ def _run_overlay() -> None:
                 gone_label.removeFromSuperview()
             for index, item in enumerate(reversed(kept)):
                 place(item, index, animated=False)
-            panel.setFrame_display_(panel_frame(len(kept)), True)
+            resize_card(animated=False)
+            place_window(len(kept))
             panel.orderFrontRegardless()
             return
-        # the new line starts one step below the bottom, transparent, and slides up into place
-        place(label, -1, animated=False)
+        place_window(len(kept))  # taller at once, bottom fixed: the card below doesn't move
+        place(label, -1, animated=False)  # just below the strip: clipped, out of sight
         label.setAlphaValue_(0)
 
         def animate(context) -> None:
             context.setDuration_(OVERLAY_SCROLL_SECONDS)
             context.setTimingFunction_(Quartz.CAMediaTimingFunction.functionWithName_(Quartz.kCAMediaTimingFunctionEaseOut))
-            panel.animator().setFrame_display_(panel_frame(len(kept)), True)
+            resize_card(animated=True)
             for index, item in enumerate(reversed(kept)):
                 place(item, index, animated=True)
             label.animator().setAlphaValue_(1)
