@@ -85,7 +85,7 @@ unless asked. The remote is `git@github-gandriyko:gandriyko/deckchair.git` (SSH 
   tile-edge fragments; lines centred outside the request are dropped. Full screen: 360 lines in ~1.8 s.
   `minimumTextHeight` is already 0 by default; changing it doesn't help.
 - **Displays.** `_displays()` puts the main display first; `screencapture -D` numbers them the same way
-  (checked with a 5K main display and the built-in one). The fail-safe checks the corners of every display.
+  (checked with a 5K main display and the built-in one). The fail-safe checks the top-left corner of every display.
 - **Scroll in RDP.** One `kCGScrollEventUnitLine` event per wheel tick from `EVENT_SOURCE`: 10 ticks
   move an RDP grid ~160 px. pyautogui's scroll moved it ~16 px.
 - **Video frames.** `screencapture -v` writes a frame only when the screen changes (variable rate,

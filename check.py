@@ -109,6 +109,17 @@ server._capture_sck = working_sck
 print(f"screenshot {size[0]}x{size[1]}, {len(jpeg) // 1024} KB, {elapsed_ms:.0f} ms via {main_api}; "
       f"a failing ScreenCaptureKit falls back to {server.last_capture_api[0]} at the same size")
 
+# apps without a bundle id (a bare binary started from a terminal): lookups go by NSRunningApplication and name
+finder = [server._find_running_app(name) for name in ("Finder", "com.apple.finder")]
+assert all(finder) and finder[0].processIdentifier() == finder[1].processIdentifier(), finder
+assert server._find_running_app("no such app, deckchair check") is None
+real_front = server._front_app
+server._front_app = lambda: type("Bare", (), {"bundleIdentifier": lambda self: None, "localizedName": lambda self: "bare"})()
+assert server._frontmost_app() == "bare", server._frontmost_app()
+server._front_app = real_front
+print("apps: found by name or bundle id; an app without a bundle id is named by its process name")
+
+
 def log_entries() -> list[dict]:
     if not server._log_path().exists():
         return []
@@ -121,20 +132,25 @@ width, height = server._screen_size()
 bounds = server._display_bounds()
 left, top = bounds.origin.x, bounds.origin.y
 right, bottom = left + bounds.size.width - 1, top + bounds.size.height - 1
-for corner in [(left, top), (right, top), (left, bottom), (right, bottom)]:
+Quartz.CGWarpMouseCursorPosition((left, top))
+for name, call in {
+    "click": lambda: server.click(700, 500),
+    "type_text": lambda: server.type_text("x"),
+    "key": lambda: server.key("esc"),
+}.items():
+    try:
+        call()
+        raise AssertionError(f"{name} not aborted in the top-left corner")
+    except server.AbortedByUser:
+        pass
+origins = [Quartz.CGDisplayBounds(display).origin for display in server._displays()]
+for corner in [(right, top), (left, bottom), (right, bottom)]:
+    if any(abs(corner[0] - o.x) <= server.CORNER_TOLERANCE + 1 and abs(corner[1] - o.y) <= server.CORNER_TOLERANCE + 1 for o in origins):
+        continue  # the top-left corner of a neighbouring display
     Quartz.CGWarpMouseCursorPosition(corner)
-    for name, call in {
-        "click": lambda: server.click(700, 500),
-        "type_text": lambda: server.type_text("x"),
-        "key": lambda: server.key("esc"),
-    }.items():
-        try:
-            call()
-            raise AssertionError(f"{name} not aborted at {corner}")
-        except server.AbortedByUser:
-            pass
+    server._check_abort()  # the other corners don't abort
 Quartz.CGWarpMouseCursorPosition(original)
-print("fail-safe: all four corners abort")
+print("fail-safe: the top-left corner aborts, the other corners don't")
 
 # key(hold=...): keys stay down for the hold, and a fail-safe abort mid-hold still releases every key
 real_post_key, real_check_abort = server._post_key, server._check_abort
@@ -163,24 +179,11 @@ global_x, global_y = server._mouse_global()
 scale = server._points_per_pixel()
 assert abs(local_x - width // 2) <= 1 and abs(local_y - height // 2) <= 1, (local_x, local_y)
 assert abs(global_x - (left + width // 2 * scale)) <= 1, (global_x, left, scale)
-# fail-safe 2: a brief touch doesn't abort; the user moving the mouse for over 2 s aborts the next action, once
+# moving the mouse doesn't abort
 server._check_abort()
 Quartz.CGWarpMouseCursorPosition((global_x + 100, global_y + 100))
-time.sleep(server.MOVED_SAMPLE_SECONDS * (server.MOVED_SAMPLES + 0.5))
 server._check_abort()
-for step in range(4 * (server.MOVED_SAMPLES + 2)):
-    # one direction, 4 steps per sample: every sample sees a new position whatever the timing jitter
-    Quartz.CGWarpMouseCursorPosition((global_x + 2 * server.MOVED_TOLERANCE * step / 3, global_y))
-    time.sleep(0.25 * server.MOVED_SAMPLE_SECONDS)
-    if server.mouse_watch["aborted"]:
-        break  # moving on would count toward a second abort
-try:
-    server._check_abort()
-    raise AssertionError("mouse moved by the user, not aborted")
-except server.AbortedByUser:
-    pass
-server._check_abort()
-print("fail-safe: a brief touch passes; moving the mouse for over 2 s aborts the next action once")
+print("fail-safe: moving the mouse doesn't abort")
 Quartz.CGWarpMouseCursorPosition(original)
 print(f"coordinates: {int(bounds.size.width)}x{int(bounds.size.height)} pt display, {scale:.3f} pt per "
       f"screenshot pixel; move({width // 2}, {height // 2}) lands at ({global_x:.0f}, {global_y:.0f}) pt")
@@ -191,7 +194,7 @@ waited = time.perf_counter() - start
 assert waited >= 0.5, waited
 new_entries = log_entries()[log_start:]
 aborted = [entry for entry in new_entries if "ABORTED BY USER" in entry.get("error", "")]
-assert len(aborted) == 12, len(aborted)
+assert len(aborted) == 3, len(aborted)
 last = new_entries[-1]
 assert last["tool"] == "wait" and last["args"] == {"seconds": 0.5} and last["result"] == "ok", last
 assert {"time", "pid", "app"} <= last.keys(), last

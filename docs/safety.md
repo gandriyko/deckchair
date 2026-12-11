@@ -4,11 +4,9 @@ Deckchair acts on your real screen with your real mouse and keyboard. There is n
 
 ## Stop the agent
 
-Push the mouse into a corner of any display. Every action refuses with `ABORTED BY USER`, and the agent stops and asks. Hold the mouse there until the agent stops.
+Push the mouse into the top-left corner of any display. Every action refuses with `ABORTED BY USER`, and the agent stops and asks. Hold the mouse there until the agent stops.
 
-Moving the mouse works too. Deckchair samples it every second. If you keep moving it for over 2 s (3 samples in a row, each more than 20 pt), within 60 s of the last action, the next action refuses the same way, once. A brief touch stops nothing, and between agent turns you use the Mac freely.
-
-Deckchair checks before every action and before every typed character.
+Deckchair checks before every action and before every typed character. Only the top-left corner counts: moving the mouse stops nothing, and the other corners stay free for hot corners.
 
 ## One driver at a time
 

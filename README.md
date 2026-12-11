@@ -24,7 +24,7 @@ A single-file MCP server that gives an AI agent (Claude Code, Codex or any MCP c
 - 🔌 **Any agent, any plan.** A plain stdio MCP server: no built-in computer use needed.
 - 👀 **Every action shows its result.** Each click, key and scroll returns a fresh screenshot.
 - 🔎 **Reads the screen exactly.** OCR returns text and its position, so numbers aren't guessed from pixels.
-- 🛑 **You can always stop it.** Push the mouse into a screen corner, or keep moving it, and actions abort.
+- 🛑 **You can always stop it.** Push the mouse into the top-left screen corner and every action aborts.
 - 🪶 **One file.** `server.py`, run by `uv`.
 
 ## Install
@@ -113,7 +113,7 @@ By hand: **System Settings → Privacy & Security**, turn the app on in **Access
 | `screenshot` | Screenshot of the selected display; image pixels equal click coordinates |
 | `zoom` | A region at the display's native resolution, to read small text and digits |
 | `find_text` | OCR (Apple Vision): text lines with click points; find a label and click it, read exact numbers. `hebrew=True` adds Tesseract for Hebrew lines |
-| `activate_app` | Bring an app to the front by name or bundle id, launching it if needed |
+| `activate_app` | Bring an app to the front by name or bundle id: a running one first (also a bare binary without a bundle id), else launch it |
 | `click` | Left, right or middle click; `clicks=2` for a double click; `modifiers="shift"` / `"cmd"` / `"ctrl"` held during it |
 | `list_displays` / `use_display` | The connected displays; pick the one all other tools work on |
 | `move` | Move the mouse (hover) |

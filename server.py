@@ -41,15 +41,9 @@ GLIDE_SECONDS = 0.4
 VISIBLE_PAUSE_SECONDS = 0.7
 VIDEO_FPS = 15
 VIDEO_MAX_WIDTH = 1280
+# Fail-safe: the mouse within CORNER_TOLERANCE points of the top-left corner of any display aborts every action.
+# Only that corner: the user moves the mouse freely, and the other corners stay free for hot corners.
 CORNER_TOLERANCE = 1
-# Fail-safe 2: a background thread samples the mouse every MOVED_SAMPLE_SECONDS. A sample counts as moved if the
-# mouse went more than MOVED_TOLERANCE points and Deckchair posted no mouse event meanwhile. MOVED_SAMPLES moved
-# samples in a row (the user really moves the mouse for over 2 s; a brief touch doesn't count) abort the next
-# action. Only within MOVED_WINDOW_SECONDS of the last action: between agent turns the user uses the Mac freely.
-MOVED_TOLERANCE = 20
-MOVED_SAMPLE_SECONDS = 1
-MOVED_SAMPLES = 3
-MOVED_WINDOW_SECONDS = 60
 # ponytail: Windows App / Microsoft Remote Desktop only; add the bundle IDs of other RDP / VNC clients here
 RDP_APPS = {"com.microsoft.rdc.macos"}
 CLIPBOARD_SYNC_SECONDS = 1.0
@@ -96,9 +90,6 @@ selected_display = [Quartz.CGMainDisplayID()]
 sck_displays = {}
 sck_blocked = {}
 last_capture_api = [""]
-# last_action: monotonic time of the last action; posted: Deckchair moved the mouse since the last sample;
-# moved: moved samples in a row; aborted: monotonic time the user's movement was detected
-mouse_watch = {"last_action": float("-inf"), "posted": False, "moved": 0, "aborted": None}
 SCK_TIMEOUT_SECONDS = 10
 
 # RDP/VM clients read modifier state from the HID system state; events without this source don't update it
@@ -208,7 +199,6 @@ def _acquire_lock() -> None:
     handle.write(str(os.getpid()))
     handle.flush()
     held_lock.append(handle)
-    threading.Thread(target=_watch_mouse, daemon=True).start()
 
 
 def _check_abort() -> None:
@@ -219,39 +209,12 @@ def _check_abort() -> None:
         raise PermissionError("NOT ALLOWED: a password manager came on screen while recording; the recording is deleted.")
     x, y = _mouse_global()
     for display in _displays():
-        bounds = Quartz.CGDisplayBounds(display)
-        left, top = bounds.origin.x, bounds.origin.y
-        right, bottom = left + bounds.size.width - 1, top + bounds.size.height - 1
-        inside = left - CORNER_TOLERANCE <= x <= right + CORNER_TOLERANCE and top - CORNER_TOLERANCE <= y <= bottom + CORNER_TOLERANCE
-        at_x_edge = x <= left + CORNER_TOLERANCE or x >= right - CORNER_TOLERANCE
-        at_y_edge = y <= top + CORNER_TOLERANCE or y >= bottom - CORNER_TOLERANCE
-        if not (inside and at_x_edge and at_y_edge):
-            continue
-        raise AbortedByUser(
-            "ABORTED BY USER: the mouse is in a screen corner. Stop all desktop actions and ask the user how to proceed."
-        )
-    now = time.monotonic()
-    aborted, mouse_watch["aborted"] = mouse_watch["aborted"], None  # aborts once: the next action goes ahead
-    if aborted is not None and now - aborted < MOVED_WINDOW_SECONDS:
-        raise AbortedByUser(
-            "ABORTED BY USER: the user moved the mouse. Stop all desktop actions and ask the user how to proceed."
-        )
-    mouse_watch["last_action"] = now
-
-
-def _watch_mouse() -> None:
-    """Fail-safe 2, in a daemon thread: see MOVED_SAMPLES."""
-    previous = _mouse_global()
-    while True:
-        time.sleep(MOVED_SAMPLE_SECONDS)
-        current = _mouse_global()
-        moved = max(abs(current[0] - previous[0]), abs(current[1] - previous[1])) > MOVED_TOLERANCE
-        active = time.monotonic() - mouse_watch["last_action"] < MOVED_WINDOW_SECONDS
-        mouse_watch["moved"] = mouse_watch["moved"] + 1 if moved and active and not mouse_watch["posted"] else 0
-        mouse_watch["posted"] = False
-        if mouse_watch["moved"] >= MOVED_SAMPLES:
-            mouse_watch.update(moved=0, aborted=time.monotonic())
-        previous = current
+        origin = Quartz.CGDisplayBounds(display).origin
+        if abs(x - origin.x) <= CORNER_TOLERANCE and abs(y - origin.y) <= CORNER_TOLERANCE:
+            raise AbortedByUser(
+                "ABORTED BY USER: the mouse is in the top-left screen corner. Stop all desktop actions and ask the "
+                "user how to proceed."
+            )
 
 
 def _app_at(x: float, y: float):
@@ -298,7 +261,7 @@ def _check_app(*points: tuple[float, float]) -> None:
     ponytail: a point outside app windows (menu bar, Dock, popup menu) counts as the front app, so the Dock is
     clickable while an allowed app is in front; match the Dock's layer-20 frame if that matters."""
     for app in [_app_at(x, y) for x, y in points] or [None]:
-        app = app or _running_app(_frontmost_app())
+        app = app or _front_app()
         if _is_blocked(app):
             raise PermissionError(
                 f"NOT ALLOWED: {app.localizedName()} is blocked: Deckchair never acts in it. Stop and ask the user "
@@ -473,7 +436,6 @@ def _post_mouse(event_type: int, x: float, y: float, button: int, click_state: i
     if flags:
         Quartz.CGEventSetFlags(event, flags)
     Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-    mouse_watch["posted"] = True
 
 
 def _move_to(x: float, y: float) -> None:
@@ -551,16 +513,25 @@ def screenshot() -> Image:
 @_logged
 def activate_app(name: str, screenshot: bool = True) -> Image | str:
     """Bring an app to the front, launching it if needed: by name ('Windows App', 'Sublime Text') or bundle id
-    ('com.microsoft.rdc.macos'). Use it instead of clicking the Dock, e.g. after the terminal took focus.
+    ('com.microsoft.rdc.macos'). A running app goes first, so a binary without a bundle id (started from a
+    terminal) is found by its process name. Use it instead of clicking the Dock, e.g. after the terminal took focus.
     screenshot=False returns 'ok' instead of a screenshot (~2k tokens less)."""
     _check_abort()
     if name.lower() in {app.lower() for app in BLOCKED_APPS}:
         raise PermissionError(f"NOT ALLOWED: {name} is blocked: Deckchair never opens it.")
-    flag = "-b" if "." in name and " " not in name else "-a"
-    result = subprocess.run(["open", flag, name], capture_output=True, text=True, timeout=30)
-    if result.returncode:
+    running = _find_running_app(name)
+    if running and _is_blocked(running):
+        raise PermissionError(f"NOT ALLOWED: {running.localizedName()} is blocked: Deckchair never opens it.")
+    # `open` also reopens a window (Finder with none open); it can't reach a process LaunchServices doesn't know
+    # (a bare binary started from a terminal, an unregistered .app): those are raised by PID
+    command = ["open", "-b", running.bundleIdentifier()] if running and running.bundleIdentifier() else \
+        None if running else ["open", "-b" if "." in name and " " not in name else "-a", name]
+    result = command and subprocess.run(command, capture_output=True, text=True, timeout=30)
+    if running and (not result or result.returncode):
+        _bring_to_front(running)
+    elif result.returncode:
         raise RuntimeError(f"Cannot open {name!r}: {result.stderr.strip()}")
-    front = _running_app(_frontmost_app())
+    front = _front_app()
     if _is_blocked(front):
         # a name that resolves to a blocked app (an alias, a path): put it away again
         front.hide()
@@ -893,11 +864,41 @@ def type_text(text: str, screenshot: bool = True) -> Image | str:
     return _after_action(screenshot)
 
 
-def _frontmost_app() -> str | None:
+def _front_app():
+    """The front app as NSRunningApplication. Use it, not a bundle id: a bare binary has none."""
     # NSWorkspace updates frontmostApplication from run-loop notifications, and this server has no run loop:
     # without a short spin it keeps returning the app that was in front at the first call
     Foundation.NSRunLoop.currentRunLoop().runUntilDate_(Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.01))
-    return AppKit.NSWorkspace.sharedWorkspace().frontmostApplication().bundleIdentifier()
+    return AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
+
+
+def _frontmost_app() -> str | None:
+    """The front app's bundle id, or its name without one: for the action log and the RDP check."""
+    app = _front_app()
+    return app and (app.bundleIdentifier() or app.localizedName())
+
+
+def _find_running_app(name: str):
+    """A running regular app whose bundle id or name is `name` (case ignored), or None."""
+    wanted = name.lower()
+    for app in AppKit.NSWorkspace.sharedWorkspace().runningApplications():
+        if app.activationPolicy() == AppKit.NSApplicationActivationPolicyProhibited:
+            continue  # agents and daemons: no windows to bring forward
+        if wanted in {(app.bundleIdentifier() or "").lower(), (app.localizedName() or "").lower()}:
+            return app
+    return None
+
+
+def _bring_to_front(app) -> None:
+    app.unhide()
+    app.activateWithOptions_(AppKit.NSApplicationActivateAllWindows | AppKit.NSApplicationActivateIgnoringOtherApps)
+    for _ in range(10):
+        if _front_app().processIdentifier() == app.processIdentifier():
+            return
+        time.sleep(0.05)
+    # macOS 14+ may refuse activation from a background process; System Events raises any process by PID
+    script = f'tell application "System Events" to set frontmost of first process whose unix id is {app.processIdentifier()} to true'
+    subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
 
 
 def _save_clipboard() -> list[dict]:
@@ -927,7 +928,7 @@ def _paste_in_rdp(text: str) -> None:
     board.setString_forType_(text, AppKit.NSPasteboardTypeString)
     # Windows App sends a clipboard change to the remote side only when it becomes the active app, not when the
     # clipboard changes: switch to Finder and back. The caret in the remote field stays where it was.
-    rdp_app = _running_app(_frontmost_app())
+    rdp_app = _front_app()
     for app in [_running_app("com.apple.finder"), rdp_app]:
         app.activateWithOptions_(AppKit.NSApplicationActivateIgnoringOtherApps)
         time.sleep(0.3)

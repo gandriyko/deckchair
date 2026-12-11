@@ -27,7 +27,8 @@ sandbox and no undo. Act like a careful human operator.
   not on it, call `list_displays`, then `use_display(index)`; coordinates are then relative to that
   display. `find_text` on each display finds which one holds a window.
 - **Bring the app to the front first.** Another window (the terminal) may hold focus. Call
-  `activate_app("Windows App")` (any app name or bundle id), then check the screenshot shows it in front.
+  `activate_app("Windows App")` (any app name or bundle id; a running app without a bundle id, such as
+  a binary started from a terminal, goes by its process name), then check the screenshot shows it in front.
 - **Read, don't guess.** For values (amounts, dates, account numbers) call `find_text` with a `region`
   around them and quote its text. A region is faster (~0.3 s) than the full screen (~2 s). For small text you only need to look at, use `zoom`.
 - **Click by label.** `find_text("Trial Balance")` returns the click point of the match itself; prefer it
@@ -39,8 +40,8 @@ sandbox and no undo. Act like a careful human operator.
   it with a region around the number alone, or `zoom`, before you report it.
 - **Zoom is for reading only.** Its pixels are not click points. To click something you saw in a zoom,
   take its point from `find_text` or the screenshot.
-- **Stop on abort.** An error with `ABORTED BY USER` means the user pushed the mouse into a corner
-  or kept moving it for over 2 s.
+- **Stop on abort.** An error with `ABORTED BY USER` means the user pushed the mouse into the top-left
+  corner of a screen.
   Stop all desktop actions at once, take no screenshot, and ask the user how to proceed.
 - **Permissions.** macOS grants Accessibility (mouse, keyboard) and Screen Recording (screenshots,
   video) to the terminal app that runs the agent, not to Deckchair. If a screenshot fails ("Screen capture
