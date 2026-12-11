@@ -83,7 +83,15 @@ claude mcp get deckchair        # should say Connected
 
 ### macOS permissions
 
-The server runs as a child of your terminal, so macOS asks about the terminal app (Terminal, iTerm, Ghostty, Herdr…):
+The server runs as a child of your terminal, so macOS asks about the terminal app (Terminal, iTerm, Ghostty, kitty, Herdr Core…). Run the helper in the terminal you use for the agent:
+
+```sh
+~/Projects/deckchair/permissions.sh            # opens System Settings at each missing permission, then checks
+~/Projects/deckchair/permissions.sh --check    # check only: OK / MISSING, exit 0 when both are granted
+~/Projects/deckchair/permissions.sh --app kitty   # name the app yourself if detection is wrong
+```
+
+It finds the app from the process tree, so under Herdr it names **Herdr Core**, not Ghostty (Herdr sets `TERM_PROGRAM=ghostty`). Under tmux or ssh it falls back to the environment. The check reads the state only and never shows a macOS prompt. By hand:
 
 1. **System Settings → Privacy & Security → Accessibility**: turn the terminal on (mouse and keyboard).
 2. **System Settings → Privacy & Security → Screen Recording**: turn the terminal on (screenshots and video).

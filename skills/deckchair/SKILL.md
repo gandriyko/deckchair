@@ -42,6 +42,15 @@ sandbox and no undo. Act like a careful human operator.
 - **Stop on abort.** An error with `ABORTED BY USER` means the user pushed the mouse into a corner
   or kept moving it for over 2 s.
   Stop all desktop actions at once, take no screenshot, and ask the user how to proceed.
+- **Permissions.** macOS grants Accessibility (mouse, keyboard) and Screen Recording (screenshots,
+  video) to the terminal app that runs the agent, not to Deckchair. If a screenshot fails ("Screen capture
+  failed"), shows only the wallpaper, or clicks and keys change nothing, run
+  `permissions.sh --check` from the Deckchair repository (two folders up from this skill, normally
+  `~/Projects/deckchair/permissions.sh --check`). It names the app (Herdr Core, Ghostty, kitty, iTerm,
+  Terminal), prints `OK` or `MISSING` for each permission, never opens a window and exits 0 when both are
+  granted. On `MISSING`, stop and ask the user to run `permissions.sh` without flags in that app: it opens
+  System Settings at each missing permission and waits for Enter, which you cannot press. After a grant
+  the user restarts the app and starts a new session. Never run the interactive mode yourself.
 - **Lock error.** "Deckchair is already in use by another process" means another session drives the
   desktop. Tell the user the PID from the message; do not kill it yourself.
 - **Allowed apps only.** An error with `NOT ALLOWED` means the app under the point (mouse) or in front

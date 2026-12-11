@@ -1,7 +1,7 @@
 # Deckchair
 
 macOS desktop control (mouse, keyboard, screenshots, screen recording) as a stdio MCP server.
-Everything is in `server.py`; `check.py` is the self-check; `skills/deckchair/SKILL.md` is the agent
+Everything is in `server.py`; `check.py` is the self-check; `permissions.sh` checks and grants the macOS permissions; `skills/deckchair/SKILL.md` is the agent
 skill; `README.md` is the user guide. UI text, docs and code comments are English.
 
 ## Git
