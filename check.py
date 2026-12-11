@@ -393,5 +393,10 @@ if True:  # the overlay is off by default (DECKCHAIR_OVERLAY=1 turns it on): tur
     time.sleep(0.5)
     server._overlay_busy("key", {"keys": "esc"})
     assert server.overlay["off"] and not server._overlay_pids(), "a click didn't turn the overlay off"
-    print("overlay: plain words, shown during actions, hidden from screenshots, gone after the action, a click turns it off")
+    server.overlay_panel(True)  # the agent turns it on again after the user's click
+    assert overlay_windows(), "overlay_panel(True) didn't show the overlay"
+    server.overlay_panel(False)
+    time.sleep(0.5)
+    assert not server._overlay_pids() and not overlay_windows(wait=0), "overlay_panel(False) left the overlay"
+    print("overlay: plain words, shown during actions, hidden from screenshots, gone after the action, a click or overlay_panel(False) turns it off, overlay_panel(True) back on")
 print("OK")

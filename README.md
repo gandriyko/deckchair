@@ -95,7 +95,7 @@ codex mcp add --env DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv ru
 
 ### Show the actions on screen
 
-The panel is off by default. `DECKCHAIR_OVERLAY=1` turns it on; a click on the panel hides it until the server restarts. Details: [Safety](docs/safety.md#see-what-it-does).
+The panel is off by default. Ask the agent to show or hide it (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1` to have it on from the start. A click on the panel hides it. Details: [Safety](docs/safety.md#see-what-it-does).
 
 ```sh
 claude mcp add -s user -e DECKCHAIR_OVERLAY=1 deckchair -- uv run --script ~/Projects/deckchair/server.py
@@ -133,6 +133,7 @@ By hand: **System Settings → Privacy & Security**, turn the app on in **Access
 | `key` | A key or combo: `enter`, `cmd+tab`, `shift+home`, `ctrl+alt+delete`; `hold=2` keeps it down 2 s (up to 30, no autorepeat) |
 | `wait` | Wait up to 30 s without acting, then a screenshot |
 | `save_screenshot` | Save a full-resolution `.png` / `.jpg` to a file |
+| `overlay_panel` | Show or hide the panel that names each action for the user, in the bottom-right corner |
 | `start_recording` / `stop_recording` | Record the screen or a region to an `.mp4`, clicks shown; returns a contact sheet |
 
 Every acting tool returns a screenshot of the result (~2k tokens). Pass `screenshot=False` to get `ok` instead, for chain steps whose result needn't be seen.

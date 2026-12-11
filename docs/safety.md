@@ -10,10 +10,10 @@ Deckchair checks before every action and before every typed character. Only the 
 
 ## See what it does
 
-Set `DECKCHAIR_OVERLAY=1` to see each action in a panel in the bottom-right corner of the main display, in plain words: "Click at 700, 330", "Type: SELECT …", "Press Cmd+Enter", "Open Siesta". It stays 8 s after the last action. Off by default.
+Ask the agent to show the panel (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1`, to see each action in a panel in the bottom-right corner of the main display, in plain words: "Click at 700, 330", "Type: SELECT …", "Press Cmd+Enter", "Open Siesta". It stays 15 s after the last action. Off by default.
 
 - It never takes focus: keys still go to the front app.
-- During an action, clicks pass through it to the app below. Between actions, a click on it hides it until the server restarts.
+- During an action, clicks pass through it to the app below. Between actions, a click on it hides it until the agent shows it again.
 - Screenshots, `zoom` and `find_text` leave it out, so the agent never sees it. It hides while a screen recording runs: the `screencapture` CLI can't leave a window out.
 
 ## One driver at a time

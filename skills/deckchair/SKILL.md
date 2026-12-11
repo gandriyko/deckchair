@@ -54,7 +54,8 @@ sandbox and no undo. Act like a careful human operator.
   granted. On `MISSING`, stop and ask the user to run `permissions.sh` without flags in that app: it opens
   System Settings at each missing permission and waits for Enter, which you cannot press. After a grant
   the user restarts the app and starts a new session. Never run the interactive mode yourself.
-- **The overlay.** With `DECKCHAIR_OVERLAY=1` a panel in the bottom-right corner of the screen names each action. Screenshots
+- **The overlay.** When the user asks to see your actions on screen, call `overlay_panel(show=True)`; to
+  hide them, `overlay_panel(show=False)`. The panel names each action in the bottom-right corner. Screenshots
   leave it out and your clicks pass through it: ignore it. The user may click it away; nothing changes for you.
 - **Lock error.** "Deckchair is already in use by another process" means another session drives the
   desktop. Tell the user the PID from the message; do not kill it yourself.

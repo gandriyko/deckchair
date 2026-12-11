@@ -50,10 +50,11 @@ CORNER_TOLERANCE = 1
 RDP_APPS = {"com.microsoft.rdc.macos"}
 CLIPBOARD_SYNC_SECONDS = 1.0
 # Apps the agent may act in: bundle ids or names, comma-separated. Unset or empty: every app.
-# The overlay: a panel on top of every window that tells the user the action in progress. Off unless
-# DECKCHAIR_OVERLAY=1; a click on it turns it off until the server restarts.
+# The overlay: a panel on top of every window that tells the user the action in progress. DECKCHAIR_OVERLAY=1
+# turns it on at start; the `overlay` tool turns it on or off; a click on it turns it off.
 OVERLAY_ENABLED = os.environ.get("DECKCHAIR_OVERLAY", "0") == "1"
-OVERLAY_HIDE_SECONDS = 8
+OVERLAY_HIDE_SECONDS = 15
+OVERLAY_WIDTH = 360
 OVERLAY_CLICKABLE_SECONDS = 0.5  # after an action: the agent's posted clicks must not land on the panel
 OVERLAY_ACK_SECONDS = 0.3
 OVERLAY_START_SECONDS = 5
@@ -99,7 +100,7 @@ selected_display = [Quartz.CGMainDisplayID()]
 sck_displays = {}
 sck_blocked = {}
 last_capture_api = [""]
-overlay = {"process": None, "off": not OVERLAY_ENABLED, "seq": 0}
+overlay = {"process": None, "off": not OVERLAY_ENABLED, "seq": 0, "restart": False}
 SCK_TIMEOUT_SECONDS = 10
 
 # RDP/VM clients read modifier state from the HID system state; events without this source don't update it
@@ -325,11 +326,13 @@ def _logged(tool):
 def _overlay_send(command: str, text: str = "", ack: bool = False) -> None:
     """Send a command to the overlay process; with ack, wait until it has applied it. The overlay is a child
     process (`server.py --overlay`): an AppKit window needs the main thread and its run loop, and this server
-    has neither. A click on the panel ends that process: the overlay stays off until the server restarts."""
+    has neither. A click on the panel ends that process: the overlay stays off until the `overlay` tool turns it
+    on again."""
     if overlay["off"]:
         return
-    first = overlay["process"] is None
+    first = overlay["process"] is None or overlay["process"].poll() is not None and overlay["restart"]
     if first:
+        overlay["restart"] = False
         overlay["process"] = subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "--overlay"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
@@ -442,15 +445,16 @@ def _run_overlay() -> None:
     )
     view = OverlayView.alloc().initWithFrame_(((0, 0), (300, 30)))
     view.setWantsLayer_(True)
-    view.layer().setCornerRadius_(14)
+    view.layer().setCornerRadius_(10)
     view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.94).CGColor())
     view.layer().setBorderWidth_(2)
     view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
     label = AppKit.NSTextField.labelWithString_("")
-    label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(20, AppKit.NSFontWeightSemibold))
+    label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(15, AppKit.NSFontWeightSemibold))
+    label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
     label.setTextColor_(AppKit.NSColor.whiteColor())
     hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
-    hint.setFont_(AppKit.NSFont.systemFontOfSize_(12))
+    hint.setFont_(AppKit.NSFont.systemFontOfSize_(11))
     hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 0.6))
     hint.sizeToFit()
     view.addSubview_(label)
@@ -467,10 +471,12 @@ def _run_overlay() -> None:
     def show(text: str) -> None:
         label.setStringValue_(text)
         label.sizeToFit()
-        width = max(label.frame().size.width, hint.frame().size.width) + 40
-        height = label.frame().size.height + hint.frame().size.height + 24
-        hint.setFrameOrigin_((20, 10))
-        label.setFrameOrigin_((20, 14 + hint.frame().size.height))
+        # one fixed width, so the panel doesn't jump from action to action; long text ends in "…"
+        width = OVERLAY_WIDTH
+        label.setFrameSize_((width - 32, label.frame().size.height))
+        height = label.frame().size.height + hint.frame().size.height + 20
+        hint.setFrameOrigin_((16, 8))
+        label.setFrameOrigin_((16, 12 + hint.frame().size.height))
         screen = AppKit.NSScreen.screens()[0].visibleFrame()  # the display with the menu bar
         x = screen.origin.x + screen.size.width - width - 16  # bottom-right, above the Dock
         y = screen.origin.y + 16
@@ -1218,6 +1224,25 @@ def list_displays() -> str:
             f"({int(bounds.origin.x)}, {int(bounds.origin.y)}){' — ' + ', '.join(notes) if notes else ''}"
         )
     return "\n".join(lines)
+
+
+@mcp.tool(structured_output=False)
+def overlay_panel(show: bool) -> str:
+    """Turn on or off the panel that names each action for the user ("Click at 700, 330", "Press Cmd+Enter") in
+    the bottom-right corner of the screen. Use it when the user asks to see or hide it. Screenshots never show it.
+    Off by default unless DECKCHAIR_OVERLAY=1; lasts until the server restarts."""
+    if show:
+        overlay.update(off=False, restart=True)
+        _overlay_send("busy", "Showing Deckchair actions here", ack=True)
+        _overlay_send("idle")
+        return "Overlay on: each action now shows in the bottom-right corner."
+    _overlay_send("hide", ack=True)
+    overlay["off"] = True
+    process = overlay["process"]
+    if process and process.poll() is None:
+        process.stdin.close()  # the overlay process ends when its stdin closes
+    overlay["process"] = None
+    return "Overlay off."
 
 
 @mcp.tool(structured_output=False)
