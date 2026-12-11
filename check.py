@@ -34,7 +34,19 @@ server._restore_clipboard(saved)
 restored = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
 server._restore_clipboard(original_clipboard)
 assert restored == "clipboard check ✓", restored
-print("clipboard: saved and restored")
+server.write_clipboard("write_clipboard ✓ тест")
+assert server.read_clipboard() == "write_clipboard ✓ тест", server.read_clipboard()
+board = AppKit.NSPasteboard.generalPasteboard()
+board.clearContents()
+board.setString_forType_("a secret", AppKit.NSPasteboardTypeString)
+board.setString_forType_("", "org.nspasteboard.ConcealedType")
+try:
+    server.read_clipboard()
+    raise AssertionError("read_clipboard read a concealed item")
+except PermissionError:
+    pass
+server._restore_clipboard(original_clipboard)
+print("clipboard: saved and restored; write_clipboard / read_clipboard round trip; a concealed item is refused")
 
 def render(text: str, font_px: float = 10, scale: int = 2):
     attributes = {AppKit.NSFontAttributeName: AppKit.NSFont.systemFontOfSize_(font_px)}
@@ -244,6 +256,92 @@ assert quiet_types == ["text"] and loud_types == ["image"], (quiet_types, loud_t
 print("screenshot=False: an action returns 'ok' text instead of an image")
 assert tools["wait"]["required"] == ["seconds"], tools["wait"]
 print(f"schema: {len(tools)} tools, logged wrappers keep their parameters")
+assert {"mouse_down", "mouse_up", "batch", "read_clipboard", "write_clipboard", "list_apps", "cursor_position"} <= set(tools)
+assert {"button", "modifiers"} <= set(tools["drag"]["properties"]), tools["drag"]
+assert {"horizontal", "modifiers"} <= set(tools["scroll"]["properties"]), tools["scroll"]
+
+# mouse_down / move / mouse_up: modifiers held around the press, drag events in between, released at the end;
+# a fail-safe abort releases a held button. Events are recorded, not posted: nothing on screen is clicked.
+real_post_mouse, real_post_key, real_check_abort = server._post_mouse, server._post_key, server._check_abort
+events = []
+server._post_mouse = lambda event_type, x, y, button, click_state=1, flags=0: events.append((event_type, flags))
+server._post_key = lambda keycode, is_down, flags, char=None: events.append(("key", keycode, is_down))
+real_mouse_position = server._mouse_position
+server._mouse_position = lambda: (width // 2, height // 2)
+alt = server.MODIFIERS["alt"]
+server.mouse_down(width // 2, height // 2, modifiers="alt", screenshot=False)
+try:
+    server.click(width // 2, height // 2, screenshot=False)
+    raise AssertionError("click while a button is held")
+except RuntimeError:
+    pass
+server.move(width // 2 + 50, height // 2, screenshot=False)
+server.mouse_up(screenshot=False)
+events = [event for event in events if event[0] != Quartz.kCGEventMouseMoved]  # the move to the press point
+kinds = [event[0] for event in events]
+assert events[0] == ("key", alt[0], True) and events[-1] == ("key", alt[0], False), events
+assert kinds.count(Quartz.kCGEventLeftMouseDown) == 1 and kinds.count(Quartz.kCGEventLeftMouseUp) == 1, kinds
+assert kinds.count(Quartz.kCGEventLeftMouseDragged) >= 20, kinds
+assert all(event[1] & alt[1] for event in events if event[0] != "key"), events
+assert not server.held_mouse
+events.clear()
+server.drag(10, 10, 60, 10, button="right", modifiers="shift", screenshot=False)
+kinds = [event[0] for event in events]
+assert Quartz.kCGEventRightMouseDown in kinds and Quartz.kCGEventRightMouseDragged in kinds, kinds
+assert kinds[-2] == Quartz.kCGEventRightMouseUp and events[-1] == ("key", 56, False), events
+server.mouse_down(10, 10, screenshot=False)
+events.clear()
+server._check_abort = lambda: (server._release_held_mouse(), (_ for _ in ()).throw(server.AbortedByUser("test")))[1]
+try:
+    server.move(20, 20, screenshot=False)
+except server.AbortedByUser:
+    pass
+assert not server.held_mouse and [event[0] for event in events] == [Quartz.kCGEventLeftMouseUp], events
+server._check_abort = real_check_abort
+events.clear()
+for bad in ({"modifiers": "hyper"}, {"button": "side"}):
+    try:
+        server.click(10, 10, screenshot=False, **bad)
+        raise AssertionError(f"click accepted {bad}")
+    except ValueError:
+        pass
+assert not events, events
+
+# scroll: horizontal > 0 scrolls right (wheel 2 negative), modifiers on the wheel events
+real_event_post = Quartz.CGEventPost
+wheels = []
+Quartz.CGEventPost = lambda tap, event: wheels.append((
+    Quartz.CGEventGetIntegerValueField(event, Quartz.kCGScrollWheelEventDeltaAxis1),
+    Quartz.CGEventGetIntegerValueField(event, Quartz.kCGScrollWheelEventDeltaAxis2),
+    Quartz.CGEventGetFlags(event) & Quartz.kCGEventFlagMaskCommand,
+))
+try:
+    server.scroll(10, 10, amount=-1, horizontal=2, modifiers="cmd", screenshot=False)
+finally:
+    Quartz.CGEventPost = real_event_post
+assert [wheel[:2] for wheel in wheels] == [(-1, 0), (0, -1), (0, -1)] and all(wheel[2] for wheel in wheels), wheels
+
+# batch: every action checked before the first runs; the first failure stops the rest
+events.clear()
+for bad in ([{"action": "nope"}], [{"action": "wait", "seconds": 0, "screenshot": True}], [{"action": "key"}]):
+    try:
+        server.batch([{"action": "click", "x": 10, "y": 10}, *bad], screenshot=False)
+        raise AssertionError(f"batch accepted {bad}")
+    except ValueError:
+        pass
+assert not events, events
+try:
+    server.batch([{"action": "click", "x": 10, "y": 10}, {"action": "mouse_up"}, {"action": "click", "x": 10, "y": 10}],
+                 screenshot=False)
+    raise AssertionError("batch went past a failed action")
+except RuntimeError as error:
+    assert "Action 2 (mouse_up)" in str(error), error
+assert [event[0] for event in events].count(Quartz.kCGEventLeftMouseDown) == 1, events
+assert server._describe_action("batch", {"actions": [1, 2]}) == "Run 2 actions"
+assert server._describe_action("scroll", {"x": 1, "y": 2, "horizontal": -3}) == "Scroll left 3 at 1, 2"
+server._post_mouse, server._post_key = real_post_mouse, real_post_key
+server._mouse_position = real_mouse_position
+print("mouse_down/up, drag button and modifiers, horizontal scroll, batch: events and checks right")
 
 displays = server.list_displays()
 assert displays.startswith("0: ") and "main, selected" in displays.splitlines()[0], displays
@@ -320,6 +418,9 @@ if server._homebrew_tool("tesseract"):
 assert everything.count("\n") >= 5, everything
 server.activate_app(previous_app)
 assert server._frontmost_app() == previous_app, server._frontmost_app()
+assert "Finder (com.apple.finder" in server.list_apps(query="finder"), server.list_apps(query="finder")
+assert "TextEdit" in server.list_apps(query="textedit", installed=True)
+assert server.cursor_position()[0].isdigit() or server.cursor_position().startswith(("On display", "Outside"))
 print(f"activate_app: Finder and back; find_text: menu title found in {ocr_ms:.0f} ms, "
       f"{everything.count(chr(10)) + 1} lines on the full screen in {full_screen_ms:.0f} ms")
 

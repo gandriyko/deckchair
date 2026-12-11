@@ -124,14 +124,19 @@ By hand: **System Settings → Privacy & Security**, turn the app on in **Access
 | `zoom` | A region at the display's native resolution, to read small text and digits |
 | `find_text` | OCR (Apple Vision): text lines with click points; find a label and click it, read exact numbers. `hebrew=True` adds Tesseract for Hebrew lines |
 | `activate_app` | Bring an app to the front by name or bundle id: a running one first (also a bare binary without a bundle id), else launch it |
+| `list_apps` | The running apps (front, hidden), or `installed=True` the apps in `/Applications`; `query` filters |
 | `click` | Left, right or middle click; `clicks=2` for a double click; `modifiers="shift"` / `"cmd"` / `"ctrl"` held during it |
 | `list_displays` / `use_display` | The connected displays; pick the one all other tools work on |
-| `move` | Move the mouse (hover) |
-| `drag` | Drag with the left button |
-| `scroll` | Scroll by wheel ticks |
+| `move` | Move the mouse (hover); a drag while `mouse_down` holds a button |
+| `cursor_position` | Where the mouse is, in screenshot coordinates |
+| `drag` | Drag in a straight line; `button` left / right / middle, `modifiers="alt"` held during it |
+| `mouse_down` / `mouse_up` | Hold a button (with modifiers) and release it: drags along any path, long presses |
+| `scroll` | Scroll by wheel ticks: `amount` up / down, `horizontal` right / left, `modifiers="cmd"` held |
 | `type_text` | Type text into the focused field |
 | `key` | A key or combo: `enter`, `cmd+tab`, `shift+home`, `ctrl+alt+delete`; `hold=2` keeps it down 2 s (up to 30, no autorepeat) |
 | `wait` | Wait up to 30 s without acting, then a screenshot |
+| `batch` | Up to 50 actions in one call, one screenshot at the end; checks all first, stops at the first failure |
+| `read_clipboard` / `write_clipboard` | Read or set the clipboard text; refuses a secret a password manager copied |
 | `save_screenshot` | Save a full-resolution `.png` / `.jpg` to a file |
 | `overlay_panel` | Show or hide the panel that names each action for the user, in the bottom-right corner |
 | `start_recording` / `stop_recording` | Record the screen or a region to an `.mp4`, clicks shown; returns a contact sheet |
