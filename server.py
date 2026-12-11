@@ -491,9 +491,12 @@ def _run_overlay() -> None:
                 label.setFrame_(((16, y), (width - 32, label.frame().size.height)))
                 y += label.frame().size.height + 2
         height = y + 8
-        screen = AppKit.NSScreen.screens()[0].visibleFrame()  # the display with the menu bar
-        x = screen.origin.x + screen.size.width - width - 16  # bottom-right, above the Dock
-        y = screen.origin.y + 16
+        # the display with the menu bar; the visible frame keeps it clear of a Dock on the side, the full frame
+        # puts it at the level of a Dock at the bottom (the panel's level is above the Dock's)
+        screen = AppKit.NSScreen.screens()[0]
+        visible = screen.visibleFrame()
+        x = visible.origin.x + visible.size.width - width - 8
+        y = screen.frame().origin.y + 8
         panel.setFrame_display_(((x, y), (width, height)), True)
         view.setFrame_(((0, 0), (width, height)))
         panel.orderFrontRegardless()
