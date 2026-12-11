@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=1.30,<2", "pyobjc-framework-Quartz", "pyobjc-framework-Vision", "pyobjc-framework-ScreenCaptureKit"]
+# dependencies = ["mcp>=1.30,<2", "pyobjc-framework-Quartz", "pyobjc-framework-Vision", "pyobjc-framework-ScreenCaptureKit", "pyobjc-framework-ApplicationServices"]
 # ///
 import atexit
 import fcntl
@@ -24,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 import AppKit
+import ApplicationServices
 import Foundation
 import Quartz
 import ScreenCaptureKit
@@ -288,18 +289,22 @@ def _check_app(*points: tuple[float, float]) -> None:
     ponytail: a point outside app windows (menu bar, Dock, popup menu) counts as the front app, so the Dock is
     clickable while an allowed app is in front; match the Dock's layer-20 frame if that matters."""
     for app in [_app_at(x, y) for x, y in points] or [None]:
-        app = app or _front_app()
-        if _is_blocked(app):
-            raise PermissionError(
-                f"NOT ALLOWED: {app.localizedName()} is blocked: Deckchair never acts in it. Stop and ask the user "
-                f"to close it."
-            )
-        if ALLOWED_APPS and not {app.bundleIdentifier(), app.localizedName()} & ALLOWED_APPS:
-            raise PermissionError(
-                f"NOT ALLOWED: {app.localizedName()} ({app.bundleIdentifier()}) is not in DECKCHAIR_APPS "
-                f"({', '.join(sorted(ALLOWED_APPS))}). Bring an allowed app to the front with activate_app, or ask "
-                f"the user to allow this one."
-            )
+        _refuse_app(app or _front_app())
+
+
+def _refuse_app(app) -> None:
+    """Refuse an app in BLOCKED_APPS or outside DECKCHAIR_APPS."""
+    if _is_blocked(app):
+        raise PermissionError(
+            f"NOT ALLOWED: {app.localizedName()} is blocked: Deckchair never acts in it. Stop and ask the user "
+            f"to close it."
+        )
+    if ALLOWED_APPS and not {app.bundleIdentifier(), app.localizedName()} & ALLOWED_APPS:
+        raise PermissionError(
+            f"NOT ALLOWED: {app.localizedName()} ({app.bundleIdentifier()}) is not in DECKCHAIR_APPS "
+            f"({', '.join(sorted(ALLOWED_APPS))}). Bring an allowed app to the front with activate_app, or ask "
+            f"the user to allow this one."
+        )
 
 
 def _log_path(day: datetime | None = None) -> Path:
@@ -422,6 +427,10 @@ def _describe_action(tool: str, args: dict) -> str:
         return f"Copy to the clipboard: {short(args['text'])}"
     if tool == "batch":
         return f"Run {len(args['actions'])} actions"
+    if tool == "app_type":
+        return f"Type in {short(args['app'], 20)}: {short(args['text'])}"
+    if tool == "app_set_text":
+        return f"Fill a field in {short(args['app'], 20)}: {short(args['text'])}"
     if tool == "type_text":
         return f"Type: {short(args['text'])}"
     if tool == "key":
@@ -1428,9 +1437,209 @@ def write_clipboard(text: str) -> str:
     return "ok"
 
 
+# Background tools: work in one app while the user keeps the screen, the mouse and the focus. macOS lets a
+# process read an app's window and set its fields (Accessibility) or send it keys (CGEventPostToPid) without
+# activating it. Clicks and menus can't: CGEventPostToPid mouse events are ignored, and AXPress on a menu item
+# of an inactive app returns success without acting (checked with TextEdit).
+AX_TEXT_ROLES = {"AXTextField", "AXTextArea", "AXComboBox"}
+AX_SECURE = "AXSecureTextField"
+AX_TIMEOUT_SECONDS = 2.0
+AX_MAX_ELEMENTS = 5000
+
+
+def _target_app(name: str):
+    """The running app `name`, refused if blocked or outside DECKCHAIR_APPS."""
+    app = _find_running_app(name)
+    if app is None:
+        raise RuntimeError(f"{name!r} is not running. Start it with activate_app, or find its name with list_apps.")
+    _refuse_app(app)
+    return app
+
+
+def _refuse_rdp(app, tool: str) -> None:
+    if app.bundleIdentifier() in RDP_APPS:
+        raise RuntimeError(
+            f"{tool} can't reach inside a remote desktop: {app.localizedName()} shows it as one picture and reads "
+            f"keys from the system keyboard state. Use activate_app, then click and type_text."
+        )
+
+
+def _app_window_id(app) -> int:
+    """The app's topmost normal window on screen."""
+    for window in _on_screen_windows():  # front to back
+        if window["kCGWindowOwnerPID"] == app.processIdentifier() and window["kCGWindowLayer"] == 0 \
+                and window["kCGWindowBounds"]["Width"] > 1:
+            return window["kCGWindowNumber"]
+    raise RuntimeError(
+        f"{app.localizedName()} has no window on screen: it is hidden, minimized or has none open. Bring it to the "
+        f"front with activate_app."
+    )
+
+
+def _capture_window_jpeg(window_id: int) -> bytes:
+    # the screencapture CLI captures one window, also behind others, and only that window: a password manager
+    # on top of it stays out. It doesn't stall like the in-process capture (see Screenshot stall).
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "window.png"
+        result = subprocess.run(
+            ["screencapture", "-x", "-o", "-l", str(window_id), str(path)], capture_output=True, text=True, timeout=20
+        )
+        if result.returncode or not path.exists():
+            raise RuntimeError(f"Window capture failed: {result.stderr.strip() or 'no file written'}")
+        data = Foundation.NSData.dataWithBytes_length_(path.read_bytes(), path.stat().st_size)
+    image = Quartz.CGImageSourceCreateImageAtIndex(Quartz.CGImageSourceCreateWithData(data, None), 0, None)
+    width, height = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
+    factor = min(1.0, SCREENSHOT_MAX_EDGE / max(width, height))
+    width, height = max(1, round(width * factor)), max(1, round(height * factor))
+    context = Quartz.CGBitmapContextCreate(
+        None, width, height, 8, 0, Quartz.CGColorSpaceCreateDeviceRGB(), Quartz.kCGImageAlphaNoneSkipLast
+    )
+    Quartz.CGContextSetInterpolationQuality(context, Quartz.kCGInterpolationHigh)
+    Quartz.CGContextDrawImage(context, Quartz.CGRectMake(0, 0, width, height), image)
+    return _encode_image(
+        Quartz.CGBitmapContextCreateImage(context), "public.jpeg",
+        {Quartz.kCGImageDestinationLossyCompressionQuality: 0.7},
+    )
+
+
+def _app_finish(app, show: bool) -> Image | str:
+    time.sleep(SETTLE_SECONDS)
+    return Image(data=_capture_window_jpeg(_app_window_id(app)), format="jpeg") if show else "ok"
+
+
+def _ax(element, attribute: str):
+    error, value = ApplicationServices.AXUIElementCopyAttributeValue(element, attribute, None)
+    return value if error == ApplicationServices.kAXErrorSuccess else None
+
+
+def _ax_app(app):
+    if not ApplicationServices.AXIsProcessTrusted():
+        raise PermissionError(
+            "Accessibility is not granted to the app that runs the agent: run permissions.sh --check."
+        )
+    element = ApplicationServices.AXUIElementCreateApplication(app.processIdentifier())
+    ApplicationServices.AXUIElementSetMessagingTimeout(element, AX_TIMEOUT_SECONDS)
+    return element
+
+
+def _ax_is_secure(element) -> bool:
+    return AX_SECURE in {_ax(element, "AXRole"), _ax(element, "AXSubrole")}
+
+
+def _ax_label(element) -> str:
+    """What names a field: its title, description, placeholder, identifier, or the label tied to it."""
+    parts = [_ax(element, name) for name in ("AXTitle", "AXDescription", "AXPlaceholderValue", "AXIdentifier")]
+    title_element = _ax(element, "AXTitleUIElement")
+    if title_element is not None:
+        parts.append(_ax(title_element, "AXValue") or _ax(title_element, "AXTitle"))
+    return " / ".join(str(part) for part in parts if part)
+
+
+def _ax_window(app_element, app):
+    for name in ("AXFocusedWindow", "AXMainWindow"):
+        window = _ax(app_element, name)
+        if window is not None:
+            return window
+    windows = _ax(app_element, "AXWindows") or []
+    if not windows:
+        raise RuntimeError(f"{app.localizedName()} has no window. Open one, or bring it to the front with activate_app.")
+    return windows[0]
+
+
+def _ax_text_fields(root) -> list:
+    """Text fields under root, breadth first, password fields included (the caller refuses them)."""
+    found, queue, visited = [], [root], 0
+    while queue and visited < AX_MAX_ELEMENTS:
+        element = queue.pop(0)
+        visited += 1
+        if _ax(element, "AXRole") in AX_TEXT_ROLES | {AX_SECURE} or _ax_is_secure(element):
+            found.append(element)
+        queue.extend(_ax(element, "AXChildren") or [])
+    return found
+
+
+def _ax_field(app, field: str | None):
+    """The app's focused element, or the one text field in its front window whose label contains `field`."""
+    app_element = _ax_app(app)
+    if field is None:
+        element = _ax(app_element, "AXFocusedUIElement")
+        if element is None:
+            raise RuntimeError(f"No field has the focus in {app.localizedName()}: pass field, a label of the field.")
+        return element
+    fields = _ax_text_fields(_ax_window(app_element, app))
+    matches = [element for element in fields if field.lower() in _ax_label(element).lower()]
+    if len(matches) != 1:
+        listing = "; ".join(f"{_ax(element, 'AXRole')}: {_ax_label(element) or 'no label'}" for element in fields[:30])
+        raise ValueError(
+            f"{len(matches)} text fields in {app.localizedName()} match {field!r}. Fields in the front window: "
+            f"{listing or 'none'}"
+        )
+    return matches[0]
+
+
+@mcp.tool(structured_output=False)
+def app_screenshot(app: str) -> Image:
+    """Screenshot of one app's front window, also behind other windows, without bringing the app forward: the
+    user keeps working. app: name or bundle id, as for activate_app. For reading only: its pixels are not click
+    coordinates. A hidden or minimized app has no window to show."""
+    return Image(data=_capture_window_jpeg(_app_window_id(_target_app(app))), format="jpeg")
+
+
+@mcp.tool(structured_output=False)
+@_logged
+def app_set_text(app: str, text: str, field: str | None = None, screenshot: bool = True) -> Image | str:
+    """Replace the text of a field in an app in the background, without the focus, the mouse or the keyboard
+    (Accessibility). field: part of the field's label, title, placeholder or identifier, searched in the app's
+    front window; without it, the field that has the focus in that app. An error lists the fields when none or
+    several match. Refuses password fields. Some apps (Electron, Java, Qt) show few fields to Accessibility;
+    a remote desktop shows none. screenshot=True returns app_screenshot of the app."""
+    _check_abort()
+    target = _target_app(app)
+    _refuse_rdp(target, "app_set_text")
+    element = _ax_field(target, field)
+    if _ax_is_secure(element):
+        raise PermissionError("NOT ALLOWED: a password field. Deckchair never types secrets; ask the user.")
+    role = _ax(element, "AXRole")
+    if role not in AX_TEXT_ROLES:
+        raise ValueError(f"The element is {role}, not a text field: pass field, a label of the field.")
+    error = ApplicationServices.AXUIElementSetAttributeValue(element, "AXValue", text)
+    if error != ApplicationServices.kAXErrorSuccess:
+        raise RuntimeError(f"{target.localizedName()} refused the text (Accessibility error {error}).")
+    shown = _ax(element, "AXValue")
+    if shown != text:
+        raise RuntimeError(f"The field shows {str(shown)[:200]!r} instead: the app changed or refused the text.")
+    return _app_finish(target, screenshot)
+
+
+@mcp.tool(structured_output=False)
+@_logged
+def app_type(app: str, text: str, screenshot: bool = True) -> Image | str:
+    """Type text into an app in the background: keys go to that app's focused field, without bringing it
+    forward, so the user keeps typing in their own window. Any text, Cyrillic included. The app's own
+    autocorrection applies (a capital at a sentence start). Not for a remote desktop. Refuses a password field.
+    screenshot=True returns app_screenshot of the app."""
+    _check_abort()
+    target = _target_app(app)
+    _refuse_rdp(target, "app_type")
+    focused = _ax(_ax_app(target), "AXFocusedUIElement")
+    if focused is not None and _ax_is_secure(focused):
+        raise PermissionError("NOT ALLOWED: a password field has the focus. Deckchair never types secrets.")
+    pid = target.processIdentifier()
+    for char in text:
+        _check_abort()
+        keycode, needs_shift = _char_key(char) or (0, False)
+        for is_down in (True, False):
+            event = Quartz.CGEventCreateKeyboardEvent(EVENT_SOURCE, keycode, is_down)
+            Quartz.CGEventSetFlags(event, MODIFIERS["shift"][1] if needs_shift else 0)
+            Quartz.CGEventKeyboardSetUnicodeString(event, len(char.encode("utf-16-le")) // 2, char)
+            Quartz.CGEventPostToPid(pid, event)
+            time.sleep(KEY_DELAY_SECONDS)
+    return _app_finish(target, screenshot)
+
+
 BATCH_TOOLS = (
     "click", "move", "drag", "mouse_down", "mouse_up", "scroll", "type_text", "key", "wait", "activate_app",
-    "write_clipboard",
+    "write_clipboard", "app_type", "app_set_text",
 )
 
 
@@ -1439,7 +1648,7 @@ BATCH_TOOLS = (
 def batch(actions: list[dict], screenshot: bool = True) -> Image | str:
     """Run several actions in one call, in order, and return one screenshot after the last. Each action is an
     object with "action" (one of: click, move, drag, mouse_down, mouse_up, scroll, type_text, key, wait,
-    activate_app, write_clipboard) and that tool's arguments, without "screenshot", e.g.
+    activate_app, write_clipboard, app_type, app_set_text) and that tool's arguments, without "screenshot", e.g.
     [{"action": "click", "x": 400, "y": 300}, {"action": "type_text", "text": "Q3"}, {"action": "key",
     "keys": "enter"}]. Up to 50 actions. Every action is checked before the first runs; the first failing action
     stops the rest and the error names it. Use it for a known chain whose middle steps need no look; never put a

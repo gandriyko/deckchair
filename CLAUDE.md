@@ -11,8 +11,9 @@ unless asked. The remote is `git@github-gandriyko:gandriyko/deckchair.git` (SSH 
 
 ## Rules
 
-- One file, four dependencies: `mcp<2` (`mcp` 2.x renamed FastMCP), `pyobjc-framework-Quartz`,
-  `pyobjc-framework-Vision` and `pyobjc-framework-ScreenCaptureKit`, declared inline (PEP 723) and run with `uv run --script`. No `pyproject.toml`, no pyautogui, no Pillow.
+- One file, five dependencies: `mcp<2` (`mcp` 2.x renamed FastMCP), `pyobjc-framework-Quartz`,
+  `pyobjc-framework-Vision`, `pyobjc-framework-ScreenCaptureKit` and `pyobjc-framework-ApplicationServices`
+  (Accessibility, for the background `app_*` tools), declared inline (PEP 723) and run with `uv run --script`. No `pyproject.toml`, no pyautogui, no Pillow.
   `server.py.lock` and `check.py.lock` pin every package version (`uv run --script` reads them). After a
   dependency change run `uv lock --script server.py` and `uv lock --script check.py`; to take updates, add
   `--upgrade`, then audit the new versions: `uv export --script server.py --no-header -q > /tmp/req.txt` and
@@ -98,3 +99,8 @@ unless asked. The remote is `git@github-gandriyko:gandriyko/deckchair.git` (SSH 
   is a child process (`server.py --overlay`) fed JSON lines on stdin. `busy` and `hide` wait for an ack (the
   seq on stdout): the panel must ignore mouse events before the action posts a click, or the click lands on
   it and turns it off. Captures exclude its PID (`_overlay_pids`), like the password managers.
+- **Background `app_*` tools.** Checked with TextEdit behind another app: Accessibility `AXValue` and
+  `CGEventPostToPid` keys work without activating it; `screencapture -l <window id>` captures its window behind
+  others. What doesn't: `CGEventPostToPid` mouse events are ignored; `AXPress` on a menu item of an inactive
+  app returns success and does nothing; `AXPress` on a window button works but brings the app to the front. So
+  there is no `app_click` / `app_menu`. Inside RDP Accessibility sees one picture: the tools refuse RDP apps.

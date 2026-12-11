@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["mcp>=1.30,<2", "pyobjc-framework-Quartz", "pyobjc-framework-Vision", "pyobjc-framework-ScreenCaptureKit"]
+# dependencies = ["mcp>=1.30,<2", "pyobjc-framework-Quartz", "pyobjc-framework-Vision", "pyobjc-framework-ScreenCaptureKit", "pyobjc-framework-ApplicationServices"]
 # ///
 import asyncio
 import json
@@ -256,7 +256,8 @@ assert quiet_types == ["text"] and loud_types == ["image"], (quiet_types, loud_t
 print("screenshot=False: an action returns 'ok' text instead of an image")
 assert tools["wait"]["required"] == ["seconds"], tools["wait"]
 print(f"schema: {len(tools)} tools, logged wrappers keep their parameters")
-assert {"mouse_down", "mouse_up", "batch", "read_clipboard", "write_clipboard", "list_apps", "cursor_position"} <= set(tools)
+assert {"mouse_down", "mouse_up", "batch", "read_clipboard", "write_clipboard", "list_apps", "cursor_position",
+        "app_screenshot", "app_set_text", "app_type"} <= set(tools)
 assert {"button", "modifiers"} <= set(tools["drag"]["properties"]), tools["drag"]
 assert {"horizontal", "modifiers"} <= set(tools["scroll"]["properties"]), tools["scroll"]
 
@@ -460,6 +461,44 @@ with tempfile.TemporaryDirectory() as folder:
             f"video: {codec} {width}x{height}, {video_seconds:.1f} s from {wall_seconds:.1f} s recorded, "
             f"move while recording {glide_seconds:.1f} s, contact sheet ok"
         )
+
+# background tools: TextEdit, opened behind the front app, gets text by Accessibility and by keys; the front app
+# stays in front. Skipped while TextEdit runs: the check must not touch the user's documents.
+if AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.TextEdit"):
+    print("background tools: SKIPPED, TextEdit is running; quit it to test app_set_text / app_type / app_screenshot")
+else:
+    with tempfile.TemporaryDirectory() as folder:
+        document = Path(folder, "deckchair-check.txt")
+        document.write_text("")
+        front_before = server._frontmost_app()
+        subprocess.run(["open", "-g", "-a", "TextEdit", str(document)], check=True)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                textedit = server._target_app("TextEdit")
+                server._app_window_id(textedit)
+                break
+            except RuntimeError:
+                assert time.monotonic() < deadline, "TextEdit window not found"
+                time.sleep(0.1)
+        time.sleep(0.5)
+        try:
+            server.app_set_text("TextEdit", "Рядок AX\n", screenshot=False)
+            server.app_type("TextEdit", "keys Q3 = 100%", screenshot=False)
+            value = server._ax(server._ax_field(textedit, None), "AXValue")
+            # TextEdit capitalises a sentence start
+            assert value == "Рядок AX\nKeys Q3 = 100%", repr(value)
+            shot = server.app_screenshot("TextEdit")
+            assert len(shot.data) > 5000, len(shot.data)
+            try:
+                server.app_set_text("TextEdit", "x", field="no such label", screenshot=False)
+                raise AssertionError("app_set_text matched a missing label")
+            except ValueError as error:
+                assert "AXTextArea" in str(error), error
+            assert server._frontmost_app() == front_before, (server._frontmost_app(), front_before)
+        finally:
+            textedit.forceTerminate()  # the probe document is unsaved: no save prompt
+    print("background tools: app_set_text, app_type and app_screenshot in TextEdit behind the front app, which stays in front")
 
 # overlay: shown during an action and hidden from captures, gone OVERLAY_HIDE_SECONDS after it, off after a click
 def overlay_windows(wait: float = 1) -> list[dict]:

@@ -135,6 +135,9 @@ By hand: **System Settings → Privacy & Security**, turn the app on in **Access
 | `type_text` | Type text into the focused field |
 | `key` | A key or combo: `enter`, `cmd+tab`, `shift+home`, `ctrl+alt+delete`; `hold=2` keeps it down 2 s (up to 30, no autorepeat) |
 | `wait` | Wait up to 30 s without acting, then a screenshot |
+| `app_screenshot` | One app's front window, also behind other windows, without bringing it forward |
+| `app_set_text` | Fill a field of an app in the background (Accessibility), by label or the focused field; refuses password fields |
+| `app_type` | Type into an app's focused field in the background: the user keeps the keyboard and the front window |
 | `batch` | Up to 50 actions in one call, one screenshot at the end; checks all first, stops at the first failure |
 | `read_clipboard` / `write_clipboard` | Read or set the clipboard text; refuses a secret a password manager copied |
 | `save_screenshot` | Save a full-resolution `.png` / `.jpg` to a file |

@@ -100,6 +100,21 @@ sandbox and no undo. Act like a careful human operator.
 - `list_apps` lists the running apps (`installed=True`: the installed ones) before `activate_app`, when you
   don't know an app's exact name.
 
+## Background: work in an app while the user keeps the screen
+
+- `app_screenshot(app)` shows one app's front window, also behind other windows. `app_set_text(app, text,
+  field)` replaces a field's text through Accessibility: `field` is part of its label, placeholder or title;
+  without it, the field that has the focus in that app. When it says no field or several match, pick one from
+  the list it gives. `app_type(app, text)` sends keys to the app's focused field. None of them brings the app
+  forward or moves the mouse.
+- Prefer them when the user works on the screen at the same time and the task is reading or filling text in a
+  native macOS app. They need the app running with a window open (not hidden or minimized).
+- There is no background click or menu: macOS ignores those for an inactive app. For a click, a menu or a
+  button, use `activate_app`, then `click`, and tell the user you take the screen.
+- Not for a remote desktop (RDP): those tools refuse it. Not for Electron, Java or Qt apps that show few fields to
+  Accessibility: use `activate_app`, `click`, `type_text`.
+- The same rules apply: no secrets (password fields are refused), confirm before Save / Send / Delete.
+
 ## Keyboard
 
 - `type_text` types into the focused field. Click the field first.
