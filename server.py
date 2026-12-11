@@ -450,18 +450,15 @@ def _run_overlay() -> None:
     view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.72).CGColor())
     view.layer().setBorderWidth_(2)
     view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
-    # one label per listed action, oldest first; the newest is the last and larger. The action in progress is
-    # orange, finished ones grey
+    # one label per listed action, oldest first, all in one font; the action in progress is orange, finished
+    # ones grey
     ACTIVE_COLOR = AppKit.NSColor.systemOrangeColor()
     DONE_COLOR = AppKit.NSColor.colorWithWhite_alpha_(0.75, 1)
     labels = []
     for index in range(OVERLAY_LINES):
         label = AppKit.NSTextField.labelWithString_("")
         label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
-        newest = index == OVERLAY_LINES - 1
-        label.setFont_(AppKit.NSFont.systemFontOfSize_weight_(
-            15 if newest else 13, AppKit.NSFontWeightSemibold if newest else AppKit.NSFontWeightRegular
-        ))
+        label.setFont_(AppKit.NSFont.systemFontOfSize_(13))
         label.setTextColor_(DONE_COLOR)
         view.addSubview_(label)
         labels.append(label)
