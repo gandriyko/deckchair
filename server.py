@@ -55,6 +55,7 @@ CLIPBOARD_SYNC_SECONDS = 1.0
 OVERLAY_ENABLED = os.environ.get("DECKCHAIR_OVERLAY", "0") == "1"
 OVERLAY_HIDE_SECONDS = 15
 OVERLAY_WIDTH = 360
+OVERLAY_SCROLL_SECONDS = 0.25  # a new action slides in, the older ones move up
 OVERLAY_LINES = 5  # the last actions stay listed: quick steps would replace each other before anyone reads them
 OVERLAY_CLICKABLE_SECONDS = 0.5  # after an action: the agent's posted clicks must not land on the panel
 OVERLAY_ACK_SECONDS = 0.3
@@ -450,25 +451,25 @@ def _run_overlay() -> None:
     view.layer().setBackgroundColor_(AppKit.NSColor.colorWithWhite_alpha_(0.08, 0.72).CGColor())
     view.layer().setBorderWidth_(2)
     view.layer().setBorderColor_(AppKit.NSColor.systemOrangeColor().CGColor())
-    # one label per listed action, oldest first, all in one font; the action in progress is orange, finished
-    # ones grey
+    # one label per listed action, oldest first, all in one font. The action in progress sits at the bottom in
+    # orange; a new one slides in below it and pushes the finished ones, grey, up and out of the panel
     ACTIVE_COLOR = AppKit.NSColor.systemOrangeColor()
     DONE_COLOR = AppKit.NSColor.colorWithWhite_alpha_(0.75, 1)
-    labels = []
-    for index in range(OVERLAY_LINES):
-        label = AppKit.NSTextField.labelWithString_("")
-        label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
-        label.setFont_(AppKit.NSFont.systemFontOfSize_(13))
-        label.setTextColor_(DONE_COLOR)
-        view.addSubview_(label)
-        labels.append(label)
     hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
     hint.setFont_(AppKit.NSFont.systemFontOfSize_(11))
     hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 0.6))
     hint.sizeToFit()
+    hint.setFrameOrigin_((16, 8))
     view.addSubview_(hint)
     panel.setContentView_(view)
-    state = {"generation": 0, "history": []}
+    width = OVERLAY_WIDTH  # one fixed width, so the panel doesn't jump; long text ends in "…"
+    base = 12 + hint.frame().size.height  # the bottom line's y
+    probe = AppKit.NSTextField.labelWithString_("Ag")
+    probe.setFont_(AppKit.NSFont.systemFontOfSize_(13))
+    probe.sizeToFit()
+    line_height = probe.frame().size.height
+    step = line_height + 2
+    state = {"generation": 0, "labels": []}
 
     def later(seconds: float, generation: int, action) -> None:
         def run():
@@ -476,30 +477,66 @@ def _run_overlay() -> None:
                 action()
         threading.Timer(seconds, lambda: AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(run)).start()
 
-    def show(text: str) -> None:
-        history = state["history"] = (state["history"] + [text])[-OVERLAY_LINES:]
-        # one fixed width, so the panel doesn't jump from action to action; long text ends in "…"
-        width = OVERLAY_WIDTH
-        hint.setFrameOrigin_((16, 8))
-        y = 12 + hint.frame().size.height
-        # bottom up: the newest action sits just above the hint, older ones above it; the panel grows upwards
-        for label, line in zip(reversed(labels), reversed([""] * (OVERLAY_LINES - len(history)) + history)):
-            label.setHidden_(not line)
-            if line:
-                label.setStringValue_(line)
-                label.sizeToFit()
-                label.setFrame_(((16, y), (width - 32, label.frame().size.height)))
-                y += label.frame().size.height + 2
-        height = y + 8
+    def panel_frame(lines: int):
         # the display with the menu bar; the visible frame keeps it clear of a Dock on the side, the full frame
-        # puts it at the level of a Dock at the bottom (the panel's level is above the Dock's)
+        # puts it at the level of a Dock at the bottom (the panel's level is above the Dock's). The bottom stays
+        # put: the panel grows upwards
         screen = AppKit.NSScreen.screens()[0]
         visible = screen.visibleFrame()
         x = visible.origin.x + visible.size.width - width - 8
-        y = screen.frame().origin.y + 8
-        panel.setFrame_display_(((x, y), (width, height)), True)
-        view.setFrame_(((0, 0), (width, height)))
-        panel.orderFrontRegardless()
+        return (x, screen.frame().origin.y + 8), (width, base + lines * step + 6)
+
+    def clear() -> None:
+        panel.orderOut_(None)
+        for label in state["labels"]:
+            label.removeFromSuperview()
+        state["labels"] = []
+
+    def show(text: str) -> None:
+        label = AppKit.NSTextField.labelWithString_(text)
+        label.setLineBreakMode_(AppKit.NSLineBreakByTruncatingTail)
+        label.setFont_(AppKit.NSFont.systemFontOfSize_(13))
+        label.setTextColor_(ACTIVE_COLOR)
+        view.addSubview_(label)
+        for older in state["labels"]:
+            older.setTextColor_(DONE_COLOR)
+        labels = state["labels"] + [label]
+        gone, kept = labels[:-OVERLAY_LINES], labels[-OVERLAY_LINES:]
+        state["labels"] = kept
+
+        def place(item, index_from_bottom: int, animated: bool) -> None:
+            target = item.animator() if animated else item
+            target.setFrame_(((16, base + index_from_bottom * step), (width - 32, line_height)))
+
+        if not panel.isVisible():
+            # a fresh start: no motion, the panel just appears
+            for gone_label in gone:
+                gone_label.removeFromSuperview()
+            for index, item in enumerate(reversed(kept)):
+                place(item, index, animated=False)
+            panel.setFrame_display_(panel_frame(len(kept)), True)
+            panel.orderFrontRegardless()
+            return
+        # the new line starts one step below the bottom, transparent, and slides up into place
+        place(label, -1, animated=False)
+        label.setAlphaValue_(0)
+
+        def animate(context) -> None:
+            context.setDuration_(OVERLAY_SCROLL_SECONDS)
+            context.setTimingFunction_(Quartz.CAMediaTimingFunction.functionWithName_(Quartz.kCAMediaTimingFunctionEaseOut))
+            panel.animator().setFrame_display_(panel_frame(len(kept)), True)
+            for index, item in enumerate(reversed(kept)):
+                place(item, index, animated=True)
+            label.animator().setAlphaValue_(1)
+            for index, gone_label in enumerate(reversed(gone)):
+                place(gone_label, len(kept) + index, animated=True)
+                gone_label.animator().setAlphaValue_(0)
+
+        def done() -> None:
+            for gone_label in gone:
+                gone_label.removeFromSuperview()
+
+        AppKit.NSAnimationContext.runAnimationGroup_completionHandler_(animate, done)
 
     def handle(message: dict) -> None:
         state["generation"] += 1
@@ -507,14 +544,13 @@ def _run_overlay() -> None:
         if message["command"] == "busy":
             panel.setIgnoresMouseEvents_(True)
             show(message["text"])
-            labels[-1].setTextColor_(ACTIVE_COLOR)
         elif message["command"] == "hide":
-            panel.orderOut_(None)
-            state["history"] = []
+            clear()
         elif message["command"] == "idle":
-            labels[-1].setTextColor_(DONE_COLOR)
+            if state["labels"]:
+                state["labels"][-1].setTextColor_(DONE_COLOR)
             later(OVERLAY_CLICKABLE_SECONDS, generation, lambda: panel.setIgnoresMouseEvents_(False))
-            later(OVERLAY_HIDE_SECONDS, generation, lambda: (panel.orderOut_(None), state.update(history=[])))
+            later(OVERLAY_HIDE_SECONDS, generation, clear)
         if message["command"] in {"busy", "hide"}:
             print(message["seq"], flush=True)
 
