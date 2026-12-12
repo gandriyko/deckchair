@@ -89,7 +89,7 @@ Add a stdio server with command `uv` and arguments `run --script /Users/you/Proj
 Set `DECKCHAIR_APPS` to the apps the agent may act in. Anything else is refused. Details: [Safety](docs/safety.md#app-allowlist).
 
 ```sh
-claude mcp add -s user -e DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv run --script ~/Projects/deckchair/server.py
+claude mcp add -s user deckchair -e DECKCHAIR_APPS="Windows App,Sublime Text" -- uv run --script ~/Projects/deckchair/server.py
 codex mcp add --env DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv run --script ~/Projects/deckchair/server.py
 ```
 
@@ -98,7 +98,7 @@ codex mcp add --env DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv ru
 The panel is off by default. Ask the agent to show or hide it (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1` to have it on from the start. A click on the panel hides it. Details: [Safety](docs/safety.md#see-what-it-does).
 
 ```sh
-claude mcp add -s user -e DECKCHAIR_OVERLAY=1 deckchair -- uv run --script ~/Projects/deckchair/server.py
+claude mcp add -s user deckchair -e DECKCHAIR_OVERLAY=1 -- uv run --script ~/Projects/deckchair/server.py
 codex mcp add --env DECKCHAIR_OVERLAY=1 deckchair -- uv run --script ~/Projects/deckchair/server.py
 ```
 
