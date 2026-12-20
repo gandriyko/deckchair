@@ -54,7 +54,10 @@ CLIPBOARD_SYNC_SECONDS = 1.0
 # The overlay: a panel on top of every window that tells the user the action in progress. DECKCHAIR_OVERLAY=1
 # turns it on at start; the `overlay` tool turns it on or off; a click on it turns it off.
 OVERLAY_ENABLED = os.environ.get("DECKCHAIR_OVERLAY", "0") == "1"
-OVERLAY_HIDE_SECONDS = 8
+OVERLAY_WAITING_SECONDS = 2  # no new action for this long: the panel says it is waiting
+# The server can't tell a thinking agent from a finished one: hide after this long. 94% of the pauses in the action
+# logs were shorter; after a longer one the next action shows the panel again.
+OVERLAY_HIDE_SECONDS = 30
 OVERLAY_WIDTH = 360
 OVERLAY_SCROLL_SECONDS = 0.25  # a new action slides in, the older ones move up
 OVERLAY_LINES = 5  # the last actions stay listed: quick steps would replace each other before anyone reads them
@@ -363,8 +366,9 @@ def _overlay_send(command: str, text: str = "", ack: bool = False) -> None:
         overlay["off"] = True
         return
     overlay["seq"] += 1
+    message = {"command": command, "text": text, "seq": overlay["seq"], "hide_after": OVERLAY_HIDE_SECONDS}
     try:
-        process.stdin.write(json.dumps({"command": command, "text": text, "seq": overlay["seq"]}) + "\n")
+        process.stdin.write(json.dumps(message) + "\n")
         process.stdin.flush()
     except OSError:
         overlay["off"] = True
@@ -487,9 +491,10 @@ def _run_overlay() -> None:
     ACTIVE_COLOR = AppKit.NSColor.systemOrangeColor()
     DONE_COLOR = AppKit.NSColor.colorWithWhite_alpha_(0.75, 1)
     width = OVERLAY_WIDTH  # one fixed width, so the panel doesn't jump; long text ends in "…"
-    hint = AppKit.NSTextField.labelWithString_("Deckchair · top-left corner stops · click hides this")
+    HINT_TEXT = "Deckchair · top-left corner stops · click hides this"
+    WAITING_TEXT = "Waiting for the next action… · click hides this"
+    hint = AppKit.NSTextField.labelWithString_(HINT_TEXT)
     hint.setFont_(AppKit.NSFont.systemFontOfSize_(11))
-    hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 0.6))
     hint.sizeToFit()
     hint.setFrameOrigin_((16, 8))
     base = 12 + hint.frame().size.height  # the bottom line's y in the card
@@ -525,6 +530,13 @@ def _run_overlay() -> None:
             if state["generation"] == generation:
                 action()
         threading.Timer(seconds, lambda: AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(run)).start()
+
+    def set_waiting(waiting: bool) -> None:
+        hint.setStringValue_(WAITING_TEXT if waiting else HINT_TEXT)
+        hint.setTextColor_(AppKit.NSColor.colorWithWhite_alpha_(1, 1 if waiting else 0.6))
+        hint.sizeToFit()
+
+    set_waiting(False)
 
     def place_window(lines: int) -> None:
         # the display with the menu bar; the visible frame keeps it clear of a Dock on the side, the full frame
@@ -596,6 +608,7 @@ def _run_overlay() -> None:
         generation = state["generation"]
         if message["command"] == "busy":
             panel.setIgnoresMouseEvents_(True)
+            set_waiting(False)
             show(message["text"])
         elif message["command"] == "hide":
             clear()
@@ -603,7 +616,8 @@ def _run_overlay() -> None:
             if state["labels"]:
                 state["labels"][-1].setTextColor_(DONE_COLOR)
             later(OVERLAY_CLICKABLE_SECONDS, generation, lambda: panel.setIgnoresMouseEvents_(False))
-            later(OVERLAY_HIDE_SECONDS, generation, clear)
+            later(OVERLAY_WAITING_SECONDS, generation, lambda: set_waiting(True))
+            later(message["hide_after"], generation, clear)
         if message["command"] in {"busy", "hide"}:
             print(message["seq"], flush=True)
 

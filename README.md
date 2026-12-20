@@ -95,7 +95,7 @@ codex mcp add --env DECKCHAIR_APPS="Windows App,Sublime Text" deckchair -- uv ru
 
 ### Show the actions on screen
 
-The panel is off by default. Ask the agent to show or hide it (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1` to have it on from the start. A click on the panel hides it. Details: [Safety](docs/safety.md#see-what-it-does).
+The panel is off by default. Ask the agent to show or hide it (the `overlay_panel` tool), or set `DECKCHAIR_OVERLAY=1` to have it on from the start. Between actions the panel stays and says "Waiting for the next action…"; it hides after 30 s without one. A click on the panel hides it. Details: [Safety](docs/safety.md#see-what-it-does).
 
 ```sh
 claude mcp add -s user deckchair -e DECKCHAIR_OVERLAY=1 -- uv run --script ~/Projects/deckchair/server.py

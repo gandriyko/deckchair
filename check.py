@@ -14,6 +14,7 @@ from pathlib import Path
 import AppKit
 import Foundation
 import Quartz
+import Vision
 import server
 
 server._acquire_lock()
@@ -500,7 +501,8 @@ else:
             textedit.forceTerminate()  # the probe document is unsaved: no save prompt
     print("background tools: app_set_text, app_type and app_screenshot in TextEdit behind the front app, which stays in front")
 
-# overlay: shown during an action and hidden from captures, gone OVERLAY_HIDE_SECONDS after it, off after a click
+# overlay: shown during an action and hidden from captures, "Waiting" after OVERLAY_WAITING_SECONDS, gone
+# OVERLAY_HIDE_SECONDS after the action, off after a click
 def overlay_windows(wait: float = 1) -> list[dict]:
     """The overlay's windows on screen, waiting up to `wait` s for one: the window server lists it a moment late."""
     deadline = time.monotonic() + wait
@@ -511,6 +513,15 @@ def overlay_windows(wait: float = 1) -> list[dict]:
         time.sleep(0.05)
 
 
+def overlay_text() -> str:
+    """The text on the overlay: its window alone, read with Vision."""
+    jpeg = server._capture_window_jpeg(overlay_windows()[0]["kCGWindowNumber"])
+    data = Foundation.NSData.dataWithBytes_length_(jpeg, len(jpeg))
+    request = Vision.VNRecognizeTextRequest.alloc().init()
+    Vision.VNImageRequestHandler.alloc().initWithData_options_(data, None).performRequests_error_([request], None)
+    return "\n".join(line.topCandidates_(1)[0].string() for line in request.results() or [])
+
+
 if True:  # the overlay is off by default (DECKCHAIR_OVERLAY=1 turns it on): turn it on for the check
     server.overlay["off"] = False
     assert server._describe_action("key", {"keys": "cmd+enter"}) == "Press Cmd+Enter"
@@ -519,10 +530,23 @@ if True:  # the overlay is off by default (DECKCHAIR_OVERLAY=1 turns it on): tur
     assert overlay_windows(), "overlay not shown during an action"
     server._capture_sck(server.selected_display[0])
     assert server._overlay_pids() <= {app.processID() for app in server.sck_blocked["apps"]}, "overlay in screenshots"
+    assert "Waiting" not in overlay_text(), "overlay waiting during an action"
+    hide_seconds, server.OVERLAY_HIDE_SECONDS = server.OVERLAY_HIDE_SECONDS, 5  # a shorter check
     server._overlay_send("idle")
-    time.sleep(server.OVERLAY_HIDE_SECONDS + 0.5)
-    assert not overlay_windows(wait=0), "overlay still shown after the action"
+    idle_since = time.monotonic()
+    while "Waiting" not in (text := overlay_text()):
+        assert time.monotonic() - idle_since < server.OVERLAY_HIDE_SECONDS - 1, f"overlay never says it waits: {text}"
+        time.sleep(0.1)
+    assert "Click at 1, 2" in text, f"the last action is gone while waiting: {text}"
+    while overlay_windows(wait=0):
+        assert time.monotonic() - idle_since < server.OVERLAY_HIDE_SECONDS + 2, "overlay still shown after OVERLAY_HIDE_SECONDS"
+        time.sleep(0.1)
+    server.OVERLAY_HIDE_SECONDS = hide_seconds
+    server._overlay_send("busy", "Check waiting", ack=True)
+    server._overlay_send("idle")
+    time.sleep(server.OVERLAY_WAITING_SECONDS + 0.3)
     server._overlay_busy("key", {"keys": "esc"})
+    assert "Waiting" not in overlay_text(), "overlay still waiting when the next action runs"
     server._overlay_send("idle")
     time.sleep(server.OVERLAY_CLICKABLE_SECONDS + 0.3)
     frame = overlay_windows()[0]["kCGWindowBounds"]
@@ -538,5 +562,5 @@ if True:  # the overlay is off by default (DECKCHAIR_OVERLAY=1 turns it on): tur
     server.overlay_panel(False)
     time.sleep(0.5)
     assert not server._overlay_pids() and not overlay_windows(wait=0), "overlay_panel(False) left the overlay"
-    print("overlay: plain words, shown during actions, hidden from screenshots, gone after the action, a click or overlay_panel(False) turns it off, overlay_panel(True) back on")
+    print("overlay: plain words, shown during actions, hidden from screenshots, \"Waiting\" between actions, gone after OVERLAY_HIDE_SECONDS, a click or overlay_panel(False) turns it off, overlay_panel(True) back on")
 print("OK")

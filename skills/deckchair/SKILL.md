@@ -57,8 +57,9 @@ sandbox and no undo. Act like a careful human operator.
   `claude (Claude Code's background daemon ...)`, granting the terminal won't help: ask the user to `/exit`
   and resume the session from the terminal app.
 - **The overlay.** When the user asks to see your actions on screen, call `overlay_panel(show=True)`; to
-  hide them, `overlay_panel(show=False)`. The panel names each action in the bottom-right corner. Screenshots
-  leave it out and your clicks pass through it: ignore it. The user may click it away; nothing changes for you.
+  hide them, `overlay_panel(show=False)`. The panel names each action in the bottom-right corner and says
+  "Waiting for the next action…" between them, for up to 30 s. Screenshots leave it
+  out and your clicks pass through it: ignore it. The user may click it away; nothing changes for you.
 - **Lock error.** "Deckchair is already in use by another process" means another session drives the
   desktop. Tell the user the PID from the message; do not kill it yourself.
 - **Allowed apps only.** An error with `NOT ALLOWED` means the app under the point (mouse) or in front
